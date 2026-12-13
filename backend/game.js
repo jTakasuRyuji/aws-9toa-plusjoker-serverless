@@ -3,7 +3,10 @@
  * ローカード捨てちゃったポーカー（aws-9toa-plusjoker-serverless）ゲーム状態遷移。
  * ヘッズアップ（2人）専用。状態はプレーンオブジェクトで DynamoDB にそのまま保存する。
  *
- * 進行: WAITING → BET1（場0枚）→ BET2（場4枚）→ BET3（場5枚）
+ * 進行: WAITING（ルール同意形成）→ BET1（場0枚）→ BET2（場4枚）→ BET3（場5枚）
+ * ルーム作成時にホストがジョーカーあり（25枚）/なし（24枚）を選択する。
+ * 開始前に双方がルールへ同意する（同意状態はサーバ管理。CPU戦は
+ * CPUが同意済み扱いで、ホストの同意のみで開始）。雀荘サーバレスの方式を踏襲。
  *       → HAND_END（次のハンドへ）/ GAME_END（どちらかチップ0）
  * ストラクチャー（2026-12-14 本人決定）: 初期スタック50枚（=25BB）、
  * ブラインドSB1/BB2から開始し、1周（ヘッズアップなので2ハンド）ごとに上昇。
@@ -48,8 +51,8 @@ function generateGameId(rng = Math.random) {
   return id;
 }
 
-function shuffledDeck(rng) {
-  const deck = buildDeck();
+function shuffledDeck(rng, withJoker = true) {
+  const deck = buildDeck(withJoker);
   for (let i = deck.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [deck[i], deck[j]] = [deck[j], deck[i]];
@@ -63,19 +66,21 @@ function log(room, entry) {
 
 function newPlayer({ name, token, isCpu }) {
   return {
-    name, token, isCpu: !!isCpu, joined: !!isCpu,
+    name, token, isCpu: !!isCpu, joined: !!isCpu, agreed: !!isCpu,
     chips: INITIAL_CHIPS, hand: [], folded: false, allIn: false,
     bet: 0, committed: 0, acted: false,
   };
 }
 
 /**
- * ルーム作成。mode='cpu' なら相手CPUが即参加して第1ハンド開始。
- * mode='human' なら WAITING で招待相手の参加を待つ（先着1名で締める）。
+ * ルーム作成。joker=true なら25枚、false なら24枚（ジョーカーなし）。
+ * 作成直後は WAITING（ルール同意形成）。mode='cpu' はCPUが同意済み扱いで
+ * ホストの同意のみで開始、mode='human' は招待相手の参加（先着1名）と
+ * 双方の同意で開始する。
  * deck / dealerIdx / rng はテスト用注入。
  */
 function createRoom({
-  roomId, creatorName, creatorToken, mode = 'human', difficulty = 'medium',
+  roomId, creatorName, creatorToken, mode = 'human', difficulty = 'medium', joker = true,
   now, ttlDays = 365, rng = Math.random, deck = null, dealerIdx = null, cpuSamples = null,
 }) {
   if (!cpu.DIFFICULTY[difficulty]) throw err('難易度が不正です');
@@ -83,6 +88,7 @@ function createRoom({
     roomId,
     mode,
     difficulty,
+    joker: !!joker,
     status: 'WAITING',
     version: 1,
     createdAt: now,
@@ -110,8 +116,10 @@ function createRoom({
     _testDeck: deck, // テスト注入用（本番はnull。ビューには出さない）
     cpuSamples,
   };
-  log(room, { type: 'room', message: mode === 'cpu' ? 'CPU対戦ルームを作成' : '対戦ルームを作成（相手の参加待ち）' });
-  if (mode === 'cpu') startHand(room, rng);
+  log(room, {
+    type: 'room',
+    message: `${mode === 'cpu' ? 'CPU対戦' : '対戦'}ルームを作成（${room.joker ? '25枚・ジョーカーあり' : '24枚・ジョーカーなし'}、ルール同意待ち）`,
+  });
   return room;
 }
 
@@ -122,6 +130,25 @@ function joinRoom(room, { name, token }, rng = Math.random) {
   room.players[1].name = name ? String(name).slice(0, 20) : 'プレイヤー2';
   room.players[1].token = token;
   log(room, { type: 'join', player: 1, message: `${room.players[1].name} が参加` });
+  maybeStart(room, rng);
+}
+
+/** ルール同意。双方が参加済みかつ同意済みになった時点で第1ハンド開始 */
+function agreeRoom(room, idx, rng = Math.random) {
+  if (room.status !== 'WAITING') return room; // 開始後は冪等
+  if (!room.players[idx].joined) throw err('先に参加してください', 409);
+  if (!room.players[idx].agreed) {
+    room.players[idx].agreed = true;
+    log(room, { type: 'agree', player: idx, message: `${room.players[idx].name} がルールに同意` });
+  }
+  maybeStart(room, rng);
+  return room;
+}
+
+function maybeStart(room, rng = Math.random) {
+  if (room.status !== 'WAITING') return;
+  if (!room.players.every((p) => p.joined && p.agreed)) return;
+  log(room, { type: 'start', message: '双方同意で対戦開始' });
   startHand(room, rng);
 }
 
@@ -143,7 +170,7 @@ function startHand(room, rng = Math.random) {
   room.result = null;
   room.nextReady = [false, false];
   room.blinds = blindsForHand(room.handNumber);
-  const deck = room._testDeck ? [...room._testDeck] : shuffledDeck(rng);
+  const deck = room._testDeck ? [...room._testDeck] : shuffledDeck(rng, room.joker);
   room._testDeck = null;
   for (const p of room.players) {
     p.hand = [deck.pop(), deck.pop()];
@@ -373,6 +400,7 @@ function cpuAct(room, rng) {
     myBet: p.bet,
     currentBet: room.currentBet,
     minRaise: room.blinds.bb,
+    joker: room.joker,
   }, { missRate: cpu.DIFFICULTY[room.difficulty].missRate, rng, samples: room.cpuSamples || undefined });
   // CPUの勝率・見逃しは履歴に残す（デバッグ・振り返り用。ビューでは相手に見せない）
   log(room, {
@@ -479,6 +507,7 @@ function myStats(room, idx) {
     const eq = cpu.equity(me.hand, room.board, {
       rng: cpu.seededRng(key),
       samples: 4000,
+      joker: room.joker,
     });
     room.statsCache = {
       key,
@@ -487,7 +516,7 @@ function myStats(room, idx) {
         win: eq.win, tie: eq.tie, loss: eq.loss,
         samples: eq.samples, exact: eq.exact,
       },
-      outs: room.board.length === 4 ? cpu.outs(me.hand, room.board) : null,
+      outs: room.board.length === 4 ? cpu.outs(me.hand, room.board, { joker: room.joker }) : null,
     };
   }
   return { winRate: room.statsCache.winRate, outs: room.statsCache.outs };
@@ -502,6 +531,7 @@ function playerView(room, idx, { withStats = true } = {}) {
     name: p.name,
     isCpu: p.isCpu,
     joined: p.joined,
+    agreed: !!p.agreed,
     chips: p.chips,
     bet: p.bet,
     committed: p.committed,
@@ -514,6 +544,11 @@ function playerView(room, idx, { withStats = true } = {}) {
     roomId: room.roomId,
     mode: room.mode,
     difficulty: room.difficulty,
+    joker: !!room.joker,
+    deckSize: room.joker ? 25 : 24,
+    waitingFor: room.status !== 'WAITING' ? null
+      : !opp.joined ? 'opponent_join'
+        : !me.agreed ? 'your_agreement' : 'opponent_agreement',
     status: room.status,
     version: room.version,
     you: idx,
@@ -542,7 +577,7 @@ function playerView(room, idx, { withStats = true } = {}) {
     } : null,
     // CPU思考ログは相手に勝率が漏れるため除外
     history: room.history.filter((h) => h.type !== 'cpu_think'),
-    me: { name: me.name, chips: me.chips },
+    me: { name: me.name, chips: me.chips, agreed: !!me.agreed, joined: me.joined },
     opponentJoined: opp.joined,
     // 自分の勝率・アウツのみ（相手のものは含めない）
     ...(withStats ? myStats(room, idx) : { winRate: null, outs: null }),
@@ -551,6 +586,6 @@ function playerView(room, idx, { withStats = true } = {}) {
 
 module.exports = {
   INITIAL_CHIPS, BLIND_LEVELS, ALL_IN_SHOWDOWN_FROM, blindsForHand,
-  generateGameId, createRoom, joinRoom, applyAction, nextHand,
+  generateGameId, createRoom, joinRoom, agreeRoom, applyAction, nextHand,
   legalActions, playerView, potOf,
 };

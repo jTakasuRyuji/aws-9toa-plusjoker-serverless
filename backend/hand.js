@@ -2,8 +2,11 @@
 /**
  * ローカード捨てちゃったポーカー（aws-9toa-plusjoker-serverless）の役判定・ポット配分（純粋関数）。
  *
- * ルール（2026-12-14 本人決定、9toA+ジョーカー版）:
+ * ルール（2026-12-14 本人決定、9toA版。ジョーカーあり/なしを選択可能）:
  * - 25枚デッキ: 4スート × 9,10,J,Q,K,A ＋ ジョーカー1枚（ワイルドカード）
+ * - 24枚デッキ: ジョーカーなし。役序列は両モード共通（ファイブカードのみ
+ *   成立しないため序列・表示から外れる）。全列挙による出現率検証と
+ *   統一序列の判断理由は docs/design.md §2 参照
  * - 役順は出現率順に組み直した独自序列:
  *   ファイブカード > フラッシュ > ストレートフラッシュ > フォーカード
  *   > スリーカード > ツーペア > ストレート > ワンペア > ハイカード
@@ -45,10 +48,10 @@ const CATEGORY_NAME = [
   'フォーカード', 'ストレートフラッシュ', 'フラッシュ', 'ファイブカード',
 ];
 
-function buildDeck() {
+function buildDeck(withJoker = true) {
   const deck = [];
   for (const suit of SUITS) for (const rank of RANKS) deck.push(RANK_LABEL[rank] + suit);
-  deck.push(JOKER);
+  if (withJoker) deck.push(JOKER);
   return deck;
 }
 

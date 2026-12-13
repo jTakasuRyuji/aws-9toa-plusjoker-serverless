@@ -189,6 +189,18 @@ Resources:
             ApiId: !Ref PokerHttpApi
             Path: /rooms/{roomId}/join
             Method: POST
+        RoomInfo:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PokerHttpApi
+            Path: /rooms/{roomId}/info
+            Method: GET
+        AgreeRoom:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PokerHttpApi
+            Path: /rooms/{roomId}/agree
+            Method: POST
         Action:
           Type: HttpApi
           Properties:

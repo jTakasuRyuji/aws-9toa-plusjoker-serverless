@@ -3,7 +3,7 @@
  * CPU同士（見逃し率 中=15%）のシミュレーション。
  * 決着までのハンド数分布を出し、設計目標「1試合5〜10分で決着」を検証する。
  *
- * 使い方: node scripts/simulate.js [試合数=500] [見逃し率=0.15] [MCサンプル数=1500]
+ * 使い方: node scripts/simulate.js [試合数=500] [見逃し率=0.15] [MCサンプル数=1500] [ジョーカー=1(25枚)/0(24枚)]
  *
  * プレイヤー1は内蔵CPU、プレイヤー0は同じ cpu.chooseAction で駆動する。
  * 勝率計算のモンテカルロは速度のためサンプル数を落とす（場4枚・5枚は全列挙のまま）。
@@ -14,13 +14,15 @@ const cpu = require('../backend/cpu');
 const MATCHES = Number(process.argv[2] || 500);
 const MISS_RATE = Number(process.argv[3] ?? 0.15);
 const SAMPLES = Number(process.argv[4] || 1500);
+const JOKER = process.argv[5] === undefined ? true : process.argv[5] !== '0';
 
 function playMatch(seed) {
   const rng = cpu.seededRng(seed);
   const room = game.createRoom({
     roomId: 'SIMULATE', creatorName: 'CPU-A', creatorToken: 'sim-a',
-    mode: 'cpu', difficulty: 'medium', now: 1700000000, rng, cpuSamples: SAMPLES,
+    mode: 'cpu', difficulty: 'medium', joker: JOKER, now: 1700000000, rng, cpuSamples: SAMPLES,
   });
+  game.agreeRoom(room, 0, rng); // CPU戦はホスト同意で開始
   let splits = 0;
   let showdowns = 0;
   let folds = 0;
@@ -46,6 +48,7 @@ function playMatch(seed) {
       myBet: me.bet,
       currentBet: room.currentBet,
       minRaise: room.blinds.bb,
+      joker: room.joker,
     }, { missRate: MISS_RATE, rng, samples: SAMPLES });
     game.applyAction(room, 0, { action: choice.action, amount: choice.amount }, rng);
   }
@@ -80,7 +83,7 @@ function main() {
     buckets.set(b, (buckets.get(b) || 0) + 1);
   }
 
-  console.log(`CPU同士シミュレーション: ${MATCHES}試合、見逃し率${MISS_RATE * 100}%、MCサンプル${SAMPLES}回`);
+  console.log(`CPU同士シミュレーション: ${MATCHES}試合、${JOKER ? '25枚（ジョーカーあり）' : '24枚（ジョーカーなし）'}、見逃し率${MISS_RATE * 100}%、MCサンプル${SAMPLES}回`);
   console.log(`決着までのハンド数: 平均${mean.toFixed(1)} / 中央値${median} / 最小${hands[0]} / 最大${hands[hands.length - 1]}`);
   console.log(`10ハンド以内: ${pct(within(10))} / 15ハンド以内: ${pct(within(15))} / 20ハンド以内: ${pct(within(20))} / 20ハンド超: ${long.length}試合（${pct(long.length)}）`);
   console.log('分布（5ハンド刻み）:');

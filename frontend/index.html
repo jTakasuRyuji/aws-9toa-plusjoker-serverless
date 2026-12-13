@@ -3,7 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ローカード捨てちゃったポーカー｜9〜A＋ジョーカーの25枚ヘッズアップ</title>
+<title>ローカード捨てちゃったポーカー｜9〜Aの24枚／25枚ヘッズアップ</title>
+<meta name="theme-color" content="#0b6b34">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
 <script src="/config.js" onerror="window.POKER_CONFIG = window.POKER_CONFIG || {};"></script>
 <style>
   :root { --felt:#0b6b34; --felt2:#084d26; --panel:rgba(4,47,30,.72); --navy:#071b33;
@@ -108,14 +111,27 @@
     box-shadow:0 8px 22px rgba(0,0,0,.55); }
   .actions { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
   .actions button { padding:12px 4px; }
-  .amount-row { display:flex; align-items:center; gap:8px; margin-bottom:8px; font-weight:800; }
-  .amount-row button { min-height:40px; padding:4px 14px; }
-  .amount-row .amount { font-size:1.2rem; color:var(--accent); min-width:3.5em; text-align:center; }
+  .raise-menu { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .raise-menu button { padding:12px 4px; }
+  .raise-menu .cancel { grid-column:1 / -1; }
   .log { max-height:180px; overflow-y:auto; font-size:.88rem; line-height:1.6; }
   .log div { border-bottom:1px solid rgba(255,255,255,.08); padding:2px 0; }
   .result { text-align:center; font-size:1.05rem; font-weight:800; line-height:1.7; }
   .result .win-name { color:var(--accent); }
   .rules { line-height:1.65; font-size:.92rem; }
+  .rules table { border-collapse:collapse; margin:6px 0; }
+  .rules th, .rules td { border:1px solid rgba(255,255,255,.25); padding:3px 10px; text-align:left; }
+  .deck-choice { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:8px 0; }
+  .deck-choice button { background:linear-gradient(180deg,#5b7a99,#3d5875); color:#fff; }
+  .deck-choice button.selected { background:linear-gradient(180deg,#ffd23e,var(--accent)); color:#1c1917;
+    outline:3px solid #fff; outline-offset:1px; }
+  .agree-state { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; }
+  .agree-chip { padding:6px 12px; border-radius:999px; background:rgba(15,23,42,.75);
+    border:1px solid rgba(255,255,255,.3); font-weight:700; font-size:.9rem; }
+  .agree-chip.done { background:linear-gradient(180deg,#22c55e,#15803d); color:#fff; }
+  .footer-bar { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;
+    margin-top:14px; padding:8px 4px; color:var(--muted); font-size:.82rem; }
+  .footer-bar button { min-height:36px; padding:4px 12px; font-size:.85rem; }
   @media (max-width:480px) {
     .wrap { padding:6px; }
     .table { border-width:6px; padding:8px; border-radius:16px; }
@@ -126,16 +142,80 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>ローカード捨てちゃったポーカー<small>9〜A＋ジョーカーの25枚だけ。招待URLを開けばすぐヘッズアップ。</small></h1>
+  <h1>ローカード捨てちゃったポーカー<small>9〜Aだけの24枚／ジョーカー入り25枚。招待URLを開けばすぐヘッズアップ。</small></h1>
   <div id="app"></div>
+  <div class="footer-bar">
+    <span id="app-version"></span>
+    <span>
+      <button id="toggle-sound" class="sub"></button>
+      <button id="toggle-notation" class="sub"></button>
+    </span>
+  </div>
 </div>
 <script>
 'use strict';
+const APP_VERSION = '0.2.0'; // package.json と連動（テストで一致を検証）
 const API = (window.POKER_CONFIG && window.POKER_CONFIG.apiEndpoint) || '';
+// 表示設定（localStorage保存）: 手番通知の音、金額表記（枚数 / BB）
+let soundOn = localStorage.getItem('poker_sound') !== 'off';
+let bbNotation = localStorage.getItem('poker_bb_notation') === 'bb';
+function fmtAmt(view, amount){
+  if (!bbNotation) return `${amount}枚`;
+  const bb = amount / view.blinds.bb;
+  return `${Number.isInteger(bb) ? bb : bb.toFixed(1)}BB`;
+}
+function renderFooter(){
+  document.getElementById('app-version').textContent = `v${APP_VERSION}`;
+  document.getElementById('toggle-sound').textContent = soundOn ? '手番の音: ON' : '手番の音: OFF';
+  document.getElementById('toggle-notation').textContent = bbNotation ? '金額表記: BB' : '金額表記: 枚数';
+}
+document.getElementById('toggle-sound').onclick = () => {
+  soundOn = !soundOn;
+  localStorage.setItem('poker_sound', soundOn ? 'on' : 'off');
+  renderFooter();
+  if (soundOn) unlockAudio();
+};
+document.getElementById('toggle-notation').onclick = () => {
+  bbNotation = !bbNotation;
+  localStorage.setItem('poker_bb_notation', bbNotation ? 'bb' : 'chips');
+  renderFooter();
+  if (currentView && currentRoom) renderRoom(currentView, currentRoom.roomId, currentRoom.token, currentRoom.isHost);
+};
+// 手番通知: 振動＋短い音。音は初回ユーザー操作後に有効化する（ブラウザ制約）
+let audioCtx = null;
+function unlockAudio(){
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch (e) { /* 音が出なくても対戦は続行 */ }
+}
+document.addEventListener('pointerdown', unlockAudio, { once: true });
+function beep(){
+  if (!soundOn || !audioCtx || audioCtx.state !== 'running') return;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.frequency.value = 880;
+  gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.18);
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + 0.2);
+}
+let notifiedTurnKey = null;
+function maybeNotifyTurn(view){
+  if (!['BET1', 'BET2', 'BET3'].includes(view.status) || view.turn !== view.you) return;
+  const key = `${view.roomId}:${view.handNumber}:${view.status}:${view.currentBet}:${view.history.length}`;
+  if (key === notifiedTurnKey) return;
+  notifiedTurnKey = key;
+  if (navigator.vibrate) navigator.vibrate(200);
+  beep();
+}
+let currentView = null;
+let currentRoom = null;
 const SUIT_MARK = { s:'♠', h:'♥', d:'♦', c:'♣' };
 const $app = document.getElementById('app');
 let pollTimer = null;
-let betAmount = null; // ベット/レイズの選択額（ラウンド総額）
+let raiseMenu = { open: false, key: null }; // ベット/レイズのパターンメニュー開閉
 // オールイン対決のオートドロー演出: 場4枚 → 約3秒 → 5枚目 → 約3秒 → ショーダウン
 let pace = { key: null, stage: 2, timers: [] };
 function paceStage(view, roomId, token, isHost){
@@ -212,19 +292,38 @@ function animFor(view, roomId, zone, index, card, delay, dy){
   return { delay, dy, dx: zone === 'board' ? 0 : (index === 0 ? -18 : 18), rot: index % 2 ? 6 : -7 };
 }
 
-const RULES_HTML = `<div class="card rules">
-  <strong>ルール</strong>
+// 役の出現率: 7枚から最強の5枚を選んだ最終カテゴリの割合（全列挙で実測）
+const HAND_RATES = {
+  true: [['ファイブカード','0.24%'],['フラッシュ','2.52%'],['ストレートフラッシュ','0.25%'],
+    ['フォーカード','6.91%'],['スリーカード','42.84%'],['ツーペア','39.09%'],['ストレート','8.14%']],
+  false: [['フラッシュ','0.73%'],['ストレートフラッシュ','0.35%'],
+    ['フォーカード','1.98%'],['スリーカード','32.35%'],['ツーペア','54.30%'],['ストレート','10.30%']],
+};
+function rulesHtml(joker){
+  const rows = HAND_RATES[joker].map(([n, r]) => `<tr><td>${n}</td><td>${r}</td></tr>`).join('');
+  const ranking = HAND_RATES[joker].map(([n]) => n).join(' ＞ ');
+  return `<div class="card rules">
+  <strong>ルール（${joker ? '25枚・ジョーカーあり' : '24枚・ジョーカーなし'}）</strong>
   <ul>
-    <li>カードは9〜A＋ジョーカーの25枚だけ（ローカードは捨てちゃった）。ジョーカーは任意のカードとして使えるワイルドカード。スタック50枚（25BB）、ブラインド1/2スタートで2ハンドごとに上昇（1/2→2/4→3/6→5/10→8/16→13/26）。短期決戦です。</li>
+    <li>カードは9〜A${joker ? '＋ジョーカー' : ''}の${joker ? 25 : 24}枚だけ（ローカードは捨てちゃった）。
+      ${joker ? 'ジョーカーは任意のカードとして使えるワイルドカード（重複置換可）。' : 'ジョーカーはありません。'}
+      スタック50枚（25BB）、ブラインド1/2スタートで2ハンドごとに上昇（1/2→2/4→3/6→5/10→8/16→13/26）。短期決戦です。</li>
     <li>ボタン=SB。場が出る前のアクションはSBから、場が出た後はBBから。ベット/レイズの最小額はBB単位。</li>
     <li>手札2枚 → アクション → 場が4枚いっきに開く → アクション → 場が1枚追加 → アクション → ショーダウン。</li>
-    <li>役の序列は出現率順の独自仕様: <strong>ファイブカード ＞ フラッシュ ＞ ストレートフラッシュ ＞ フォーカード ＞ スリーカード ＞ ツーペア ＞ ストレート ＞ ワンペア ＞ ハイカード</strong>。
-      ストレートは最頻出なのでツーペアより弱く、フラッシュはレアなのでストレートフラッシュより強い。
+    <li>役の序列は出現率順に組み直した独自仕様（両モード共通${joker ? '' : '。ファイブカードは成立しません'}）:
+      <strong>${ranking}</strong> ＞ ワンペア ＞ ハイカード。
+      ストレートは最弱の完成役でツーペアより弱く、フラッシュはストレートフラッシュやフォーカードより強い。
       <strong>フルハウスはなし</strong>（スリーカード扱い）。ストレートは 9-T-J-Q-K / T-J-Q-K-A の2通りだけ。</li>
     <li>21ハンド目以降は<strong>オールイン対決</strong>: 双方自動オールインで場を全て開いてショーダウン（ベットなし）。スプリットなら次のハンドも繰り返し。決着上限が構造的に保証されます。</li>
+    <li>自分の画面にだけ、途中の<strong>勝率とアウツ</strong>が表示されます（相手には送られません）。</li>
     <li>チップを総取りしたら優勝。次のハンドへは双方OKで進む（CPU戦は即時）。</li>
-  </ul></div>`;
+  </ul>
+  <div>役の出現率（7枚から最強の5枚、全列挙実測）</div>
+  <table><tr><th>役（強い順）</th><th>出現率</th></tr>${rows}</table>
+  </div>`;
+}
 
+let deckChoice = true; // true=25枚（ジョーカーあり） / false=24枚（ジョーカーなし）
 function renderHome(error){
   clearInterval(pollTimer);
   const savedName = localStorage.getItem('poker_name') || '';
@@ -232,6 +331,10 @@ function renderHome(error){
     ${error ? `<div class="card err">${esc(error)}</div>` : ''}
     <div class="card">
       <label>名前<input type="text" id="name" maxlength="20" value="${esc(savedName)}" placeholder="プレイヤー1"></label>
+      <div class="deck-choice" role="group" aria-label="デッキ選択">
+        <button id="deck-24" class="${deckChoice ? '' : 'selected'}">24枚でスタート<br><small>ジョーカーなし</small></button>
+        <button id="deck-25" class="${deckChoice ? 'selected' : ''}">25枚でスタート<br><small>ジョーカーあり</small></button>
+      </div>
       <div class="row" style="margin-top:8px">
         <button id="create-human" style="flex:1">対戦ルームを作る（招待URL発行）</button>
       </div>
@@ -241,11 +344,19 @@ function renderHome(error){
           <option value="medium" selected>CPU 中（見逃し率15%）</option>
           <option value="strong">CPU 強（見逃し率0%）</option>
         </select>
-        <button id="create-cpu" class="sub" style="flex:1">CPUと対戦（即開始）</button>
+        <button id="create-cpu" class="sub" style="flex:1">CPUと対戦</button>
       </div>
-      <p class="muted">インストール不要・アカウント登録不要。招待URLをLINE等で送れば、相手はタップしてすぐ対戦できます（先着1名で締め切り）。</p>
+      <p class="muted">インストール不要・アカウント登録不要。招待URLをLINE等で送れば、相手はタップしてすぐ対戦できます（先着1名で締め切り）。開始前に双方がルールへ同意します（CPU戦はあなたの同意のみ）。</p>
     </div>
-    ${RULES_HTML}`;
+    ${rulesHtml(deckChoice)}`;
+  const pickDeck = (joker) => {
+    deckChoice = joker;
+    const nameValue = document.getElementById('name').value;
+    renderHome(error);
+    document.getElementById('name').value = nameValue;
+  };
+  document.getElementById('deck-24').onclick = () => pickDeck(false);
+  document.getElementById('deck-25').onclick = () => pickDeck(true);
   const name = () => {
     const v = document.getElementById('name').value.trim();
     if (v) localStorage.setItem('poker_name', v);
@@ -253,14 +364,14 @@ function renderHome(error){
   };
   document.getElementById('create-human').onclick = async () => {
     try {
-      const r = await api('POST', '/rooms', { name: name(), mode: 'human' });
+      const r = await api('POST', '/rooms', { name: name(), mode: 'human', joker: deckChoice });
       location.href = `/?room=${r.roomId}&p=${encodeURIComponent(r.token)}&host=1`;
     } catch (e) { renderHome(e.message); }
   };
   document.getElementById('create-cpu').onclick = async () => {
     try {
       const r = await api('POST', '/rooms', {
-        name: name(), mode: 'cpu',
+        name: name(), mode: 'cpu', joker: deckChoice,
         difficulty: document.getElementById('difficulty').value,
       });
       location.href = `/?room=${r.roomId}&p=${encodeURIComponent(r.token)}`;
@@ -268,17 +379,22 @@ function renderHome(error){
   };
 }
 
-function renderJoin(roomId, error){
+async function renderJoin(roomId, error){
   clearInterval(pollTimer);
   const savedName = localStorage.getItem('poker_name') || '';
+  let info = null;
+  try { info = await api('GET', `/rooms/${roomId}/info`); } catch (e) { error = error || e.message; }
+  const joker = info ? info.joker : true;
   $app.innerHTML = `
     ${error ? `<div class="card err">${esc(error)}</div>` : ''}
     <div class="card">
-      <p>対戦に招待されています（ルーム ${esc(roomId)}）。名前を入れて参加してください。</p>
+      <p>${info ? `${esc(info.hostName)} さんから` : ''}対戦に招待されています（ルーム ${esc(roomId)}）。
+      この対戦は <strong>${joker ? '25枚・ジョーカーあり' : '24枚・ジョーカーなし'}</strong> です。
+      ルールを確認して参加し、同意画面で同意すると対戦が始まります。</p>
       <label>名前<input type="text" id="name" maxlength="20" value="${esc(savedName)}" placeholder="プレイヤー2"></label>
-      <div class="row" style="margin-top:8px"><button id="join" style="flex:1">参加して対戦開始</button></div>
+      <div class="row" style="margin-top:8px"><button id="join" style="flex:1">参加してルール確認へ</button></div>
     </div>
-    ${RULES_HTML}`;
+    ${rulesHtml(joker)}`;
   document.getElementById('join').onclick = async () => {
     const v = document.getElementById('name').value.trim();
     if (v) localStorage.setItem('poker_name', v);
@@ -298,21 +414,76 @@ function playerPlate(view, idx){
     view.turn === idx ? '<span class="badge" style="background:#b45309">手番</span>' : '',
   ].join(' ');
   return `<div class="nameplate">${esc(p.name)} <span class="score">チップ ${p.chips}枚</span>
-    ${p.bet > 0 ? `<span>ベット ${p.bet}枚</span>` : ''} ${badges}</div>`;
+    ${p.bet > 0 ? `<span>ベット ${fmtAmt(view, p.bet)}</span>` : ''} ${badges}</div>`;
+}
+
+// ルール同意形成ページ（WAITING）。雀荘サーバレスの同意画面方式を踏襲。
+function renderWaiting(view, roomId, token, isHost){
+  const me = view.you, opp = 1 - me;
+  const inviteUrl = `${location.origin}/?room=${roomId}`;
+  const waitingText = view.waitingFor === 'opponent_join'
+    ? '相手の参加を待っています。招待URLをLINE等で送ってください。あなたも先に同意しておけます。'
+    : view.waitingFor === 'your_agreement'
+      ? (view.mode === 'cpu'
+        ? 'ルールを確認して、同意してください。同意するとCPU対戦が始まります。'
+        : 'ルールを確認して、同意してください。双方が同意すると対戦が始まります。')
+      : '相手の同意を待っています…';
+  $app.innerHTML = `
+    <div class="card">
+      <strong>対戦開始前の確認（${view.joker ? '25枚・ジョーカーあり' : '24枚・ジョーカーなし'}）</strong>
+      <div class="agree-state">
+        <span class="agree-chip ${view.players[me].agreed ? 'done' : ''}">あなた: ${view.players[me].agreed ? '同意済み' : '未同意'}</span>
+        <span class="agree-chip ${view.players[opp].agreed ? 'done' : ''}">相手（${esc(view.players[opp].name)}）: ${!view.players[opp].joined ? '未参加' : view.players[opp].agreed ? '同意済み' : '未同意'}</span>
+      </div>
+      <p>${esc(waitingText)}</p>
+      <div class="row"><button id="agree" style="flex:1" ${view.players[me].agreed ? 'disabled' : ''}>
+        ${view.players[me].agreed ? '同意済み' : 'ルールに同意する'}</button></div>
+      ${view.mode === 'human' && isHost ? `
+      <div style="margin-top:12px">招待URL（相手に送ってください）</div>
+      <div class="urlbox">${esc(inviteUrl)}</div>
+      <div class="row" style="margin-top:8px"><button id="copy" class="sub">URLをコピー</button></div>` : ''}
+    </div>
+    ${rulesHtml(view.joker)}
+    <div class="row"><a href="/" style="color:var(--muted)">トップへ戻る</a>
+      <span class="muted">ルーム ${esc(roomId)}</span></div>`;
+  const agreeBtn = document.getElementById('agree');
+  if (agreeBtn && !view.players[me].agreed) agreeBtn.onclick = async () => {
+    agreeBtn.disabled = true;
+    try {
+      const v = await api('POST', `/rooms/${roomId}/agree`, { p: token });
+      lastVersion = v.version;
+      renderRoom(v, roomId, token, isHost);
+    } catch (e) { alert(e.message); agreeBtn.disabled = false; }
+  };
 }
 
 function renderRoom(view, roomId, token, isHost){
+  currentView = view;
+  currentRoom = { roomId, token, isHost };
+  if (view.status === 'WAITING') { renderWaiting(view, roomId, token, isHost); return; }
+  maybeNotifyTurn(view);
   const me = view.you, opp = 1 - me;
   const myTurn = view.turn === me;
   const legal = Object.fromEntries(view.legalActions.map(a => [a.action, a]));
   const raiseAction = legal.bet || legal.raise;
+  // ベット/レイズはパターン化: ベット時はBBの2/3/6倍、レイズ時は現在の
+  // ベット額の2/3/6倍まで引き上げ＋オールイン。届かない倍率は出さない
+  // （オールインに丸める。重複表示しない）。
+  const raiseOptions = [];
   if (raiseAction) {
-    if (betAmount === null || betAmount < raiseAction.minAmount || betAmount > raiseAction.maxAmount) {
-      betAmount = raiseAction.minAmount;
+    const base = raiseAction.action === 'bet' ? view.blinds.bb : view.currentBet;
+    for (const mult of [2, 3, 6]) {
+      const amount = base * mult;
+      if (amount >= raiseAction.minAmount && amount < raiseAction.maxAmount) {
+        raiseOptions.push({ label: `${mult}倍`, amount });
+      }
     }
-  } else betAmount = null;
+    raiseOptions.push({ label: 'オールイン', amount: raiseAction.maxAmount });
+  }
+  const menuKey = `${view.handNumber}:${view.status}:${view.currentBet}:${view.players[me].bet}`;
+  if (raiseMenu.key !== menuKey) raiseMenu = { open: false, key: menuKey };
+  if (!raiseAction) raiseMenu.open = false;
 
-  const inviteUrl = `${location.origin}/?room=${roomId}`;
   const stage = paceStage(view, roomId, token, isHost);
   const shownBoard = stage === 0 ? view.board.slice(0, 4) : view.board;
   const boardCards = Array.from({ length: 5 }, (_, i) =>
@@ -329,7 +500,6 @@ function renderRoom(view, roomId, token, isHost){
 
   let banner;
   if (stage < 2) banner = stage === 0 ? 'オールイン対決！場のカードを開いています…' : 'オールイン対決！最後の1枚…';
-  else if (view.status === 'WAITING') banner = '相手の参加を待っています…招待URLを送ってください';
   else if (view.status === 'GAME_END') banner = '対戦終了';
   else if (view.status === 'HAND_END') banner = 'ハンド終了';
   else banner = myTurn ? 'あなたの番です' : `${view.players[opp].name} の番です`;
@@ -356,16 +526,11 @@ function renderRoom(view, roomId, token, isHost){
     `<button data-action="${action}" class="${cls}" ${legal[action] ? '' : 'disabled'}>${label}</button>`;
 
   $app.innerHTML = `
-    ${view.status === 'WAITING' ? `<div class="card">
-      <div>招待URL（相手に送ってください）</div>
-      <div class="urlbox">${esc(inviteUrl)}</div>
-      <div class="row" style="margin-top:8px"><button id="copy" class="sub">URLをコピー</button></div>
-    </div>` : ''}
     <div class="table">
       <div>${playerPlate(view, opp)}</div>
       <div class="cards">${oppCards}</div>
-      <div class="pot-band">第${view.handNumber}ハンド${view.allInShowdown ? ' ／ オールイン対決' : ` ／ ブラインド ${view.blinds.sb}/${view.blinds.bb}`} ／ ポット <span class="pot">${stage < 2 && view.result ? view.result.payouts.reduce((a, b) => a + b, 0) : view.pot}枚</span>
-        ${view.currentBet > 0 ? `／ 現在のベット ${view.currentBet}枚` : ''}</div>
+      <div class="pot-band">${view.joker ? '25枚・ジョーカーあり' : '24枚・ジョーカーなし'} ／ 第${view.handNumber}ハンド${view.allInShowdown ? ' ／ オールイン対決' : ` ／ ブラインド ${view.blinds.sb}/${view.blinds.bb}`} ／ ポット <span class="pot">${fmtAmt(view, stage < 2 && view.result ? view.result.payouts.reduce((a, b) => a + b, 0) : view.pot)}</span>
+        ${view.currentBet > 0 ? `／ 現在のベット ${fmtAmt(view, view.currentBet)}` : ''}</div>
       <div class="cards center">${boardCards}</div>
       <div class="cards">${myCards}</div>
       ${view.winRate ? `<div class="pot-band" style="font-size:.95rem">
@@ -381,34 +546,22 @@ function renderRoom(view, roomId, token, isHost){
     </div>
     ${resultHtml}
     <div class="action-bar">
-      ${raiseAction ? `<div class="amount-row" style="flex-wrap:wrap">
-        <span>金額プリセット</span>
-        ${(() => {
-          const bb = view.blinds.bb;
-          const potTotal = Math.round((view.currentBet + view.pot) / bb) * bb;
-          const presets = [
-            ['最小', raiseAction.minAmount],
-            ['ポット', Math.min(raiseAction.maxAmount, Math.max(raiseAction.minAmount, potTotal))],
-            ['オールイン', raiseAction.maxAmount],
-          ];
-          return presets.map(([label, amt]) =>
-            `<button class="sub preset" data-amt="${amt}" ${betAmount === amt ? 'disabled' : ''}>${label} ${amt}枚</button>`).join('');
-        })()}
-      </div>
-      <div class="amount-row">
-        <span>${raiseAction.action === 'bet' ? 'ベット額' : 'レイズ額（合計）'}</span>
-        <button id="amt-minus" class="sub" ${betAmount <= raiseAction.minAmount ? 'disabled' : ''}>−</button>
-        <span class="amount">${betAmount}枚</span>
-        <button id="amt-plus" class="sub" ${betAmount >= raiseAction.maxAmount ? 'disabled' : ''}>＋</button>
-        ${betAmount >= raiseAction.maxAmount ? '<span class="badge allin">オールイン</span>' : ''}
-      </div>` : ''}
+      ${raiseMenu.open && raiseAction ? `
+      <div class="muted" style="margin-bottom:8px">${raiseAction.action === 'bet'
+        ? `ベット額を選んでください（BB ${fmtAmt(view, view.blinds.bb)}の倍数）`
+        : `レイズ額を選んでください（現在のベット ${fmtAmt(view, view.currentBet)}の倍数まで引き上げ）`}</div>
+      <div class="raise-menu">
+        ${raiseOptions.map(o =>
+          `<button data-raise-amount="${o.amount}" class="${o.label === 'オールイン' ? 'danger' : ''}">${bbNotation ? fmtAmt(view, o.amount) : `${o.label}（${o.amount}枚）`}</button>`).join('')}
+        <button id="raise-cancel" class="sub cancel">キャンセル</button>
+      </div>` : `
       <div class="actions">
         ${btn('check', 'チェック')}
-        ${btn('bet', raiseAction && raiseAction.action === 'bet' ? `ベット ${betAmount}枚` : 'ベット')}
-        ${btn('call', legal.call ? `コール ${legal.call.amount}枚` : 'コール')}
-        ${btn('raise', raiseAction && raiseAction.action === 'raise' ? `レイズ ${betAmount}枚` : 'レイズ')}
+        <button id="open-bet" ${legal.bet ? '' : 'disabled'}>ベット</button>
+        ${btn('call', legal.call ? `コール ${fmtAmt(view, legal.call.amount)}` : 'コール')}
+        <button id="open-raise" ${legal.raise ? '' : 'disabled'}>レイズ</button>
         ${btn('fold', 'フォールド', 'pass-btn')}
-      </div>
+      </div>`}
     </div>
     <div class="card"><strong>ログ</strong><div class="log" id="log">
       ${view.history.slice(-30).map(h => `<div>${esc(h.message)}</div>`).join('')}
@@ -420,11 +573,6 @@ function renderRoom(view, roomId, token, isHost){
   const logEl = document.getElementById('log');
   if (logEl) logEl.scrollTop = logEl.scrollHeight;
 
-  const copyBtn = document.getElementById('copy');
-  if (copyBtn) copyBtn.onclick = async () => {
-    try { await navigator.clipboard.writeText(inviteUrl); copyBtn.textContent = 'コピーしました'; }
-    catch { copyBtn.textContent = 'コピー失敗（長押しで選択してください）'; }
-  };
   const nextBtn = document.getElementById('next');
   if (nextBtn) nextBtn.onclick = async () => {
     nextBtn.disabled = true;
@@ -433,25 +581,28 @@ function renderRoom(view, roomId, token, isHost){
       renderRoom(v, roomId, token, isHost);
     } catch (e) { alert(e.message); }
   };
-  $app.querySelectorAll('.preset').forEach(b => {
-    b.onclick = () => { betAmount = Number(b.dataset.amt); renderRoom(view, roomId, token, isHost); };
-  });
-  const minus = document.getElementById('amt-minus');
-  const plus = document.getElementById('amt-plus');
-  if (minus) minus.onclick = () => { betAmount = Math.max(raiseAction.minAmount, betAmount - view.blinds.bb); renderRoom(view, roomId, token, isHost); };
-  if (plus) plus.onclick = () => { betAmount = Math.min(raiseAction.maxAmount, betAmount + view.blinds.bb); renderRoom(view, roomId, token, isHost); };
-
+  const doAction = async (action, amount) => {
+    $app.querySelectorAll('.action-bar button').forEach(x => x.disabled = true);
+    try {
+      const v = await api('POST', `/rooms/${roomId}/action`, { p: token, action, amount });
+      raiseMenu.open = false;
+      renderRoom(v, roomId, token, isHost);
+    } catch (e) { alert(e.message); pollOnce(roomId, token, isHost); }
+  };
   $app.querySelectorAll('[data-action]').forEach(b => {
-    b.onclick = async () => {
-      const action = b.dataset.action;
-      $app.querySelectorAll('[data-action]').forEach(x => x.disabled = true);
-      try {
-        const v = await api('POST', `/rooms/${roomId}/action`,
-          { p: token, action, amount: (action === 'bet' || action === 'raise') ? betAmount : undefined });
-        betAmount = null;
-        renderRoom(v, roomId, token, isHost);
-      } catch (e) { alert(e.message); pollOnce(roomId, token, isHost); }
-    };
+    b.onclick = () => doAction(b.dataset.action, undefined);
+  });
+  for (const id of ['open-bet', 'open-raise']) {
+    const b = document.getElementById(id);
+    if (b) b.onclick = () => { raiseMenu.open = true; renderRoom(view, roomId, token, isHost); };
+  }
+  const cancelBtn = document.getElementById('raise-cancel');
+  if (cancelBtn) cancelBtn.onclick = () => {
+    raiseMenu.open = false;
+    renderRoom(view, roomId, token, isHost);
+  };
+  $app.querySelectorAll('[data-raise-amount]').forEach(b => {
+    b.onclick = () => doAction(raiseAction.action, Number(b.dataset.raiseAmount));
   });
 }
 
@@ -477,6 +628,10 @@ function startRoom(roomId, token, isHost){
   pollTimer = setInterval(() => pollOnce(roomId, token, isHost), 1500);
 }
 
+renderFooter();
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => { /* PWA非対応環境でも通常動作 */ });
+}
 const params = new URLSearchParams(location.search);
 const roomId = params.get('room');
 const token = params.get('p');

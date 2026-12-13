@@ -41,9 +41,10 @@ function combinations(arr, k) {
  * 勝率を計算する。戻り値 {equity, win, tie, loss, samples, exact}
  * equity = 勝ち + 引き分け×0.5（0〜1）
  */
-function equity(hole, board, { rng = Math.random, samples = 4000 } = {}) {
+function equity(hole, board, { rng = Math.random, samples = 4000, joker = true } = {}) {
   const known = new Set([...hole, ...board]);
-  const rest = buildDeck().filter((c) => !known.has(c));
+  if (!joker && known.has('JOKER')) throw new Error('ジョーカーなしモードにジョーカーは含まれません');
+  const rest = buildDeck(joker).filter((c) => !known.has(c));
   let win = 0; let tie = 0; let loss = 0;
 
   const mineCache = new Map();
@@ -109,7 +110,7 @@ function equity(hole, board, { rng = Math.random, samples = 4000 } = {}) {
 function rankActions(state, opts = {}) {
   const { hole, board, pot, toCall, stack } = state;
   const minRaise = state.minRaise || 1;
-  const eq = equity(hole, board, opts);
+  const eq = equity(hole, board, { ...opts, joker: state.joker !== undefined ? state.joker : opts.joker });
   const e = eq.equity;
   const candidates = [];
 
@@ -124,15 +125,19 @@ function rankActions(state, opts = {}) {
     });
   }
 
-  // ベット/レイズ候補（追加拠出額の候補）。最小レイズは最高ベット+BBまで。
+  // ベット/レイズ候補はパターン化する（2026-12-14 本人決定。UIと共通）:
+  // ベット時はBBの2/3/6倍、レイズ時は現在のベット額の2/3/6倍まで引き上げ、
+  // およびオールイン。スタック不足で届かない倍率は候補にしない
+  // （オールインがその役割を果たす）。最小額未満のオールインも候補にする。
   const minAdd = toCall === 0 ? minRaise : toCall + minRaise;
-  if (stack >= minAdd) {
-    const sizes = new Set([minAdd, minAdd + minRaise]);
-    // 大きいサイズ（ポット半分・オールイン）は強い手のときだけ候補にする
-    if (e >= 0.62) {
-      sizes.add(Math.max(minAdd, Math.ceil((pot / 2 + toCall) / minRaise) * minRaise));
+  if (stack > toCall) {
+    const base = (state.currentBet || 0) === 0 ? minRaise : state.currentBet;
+    const sizes = new Set();
+    for (const mult of [2, 3, 6]) {
+      const add = base * mult - (state.myBet || 0);
+      if (add >= minAdd && add < stack) sizes.add(add);
     }
-    if (e >= 0.7 || stack <= minAdd + minRaise) sizes.add(stack);
+    sizes.add(stack); // オールイン
     // 相手モデル: 相手の勝率は平均(1-e)・標準偏差0.18の正規分布近似。
     // 相手はポットオッズを満たす手でコールし、強い手（勝率68%以上）で再レイズする。
     // コールレンジ相手の自分の勝率は、相手レンジが強い分だけ割り引く。
@@ -142,7 +147,8 @@ function rankActions(state, opts = {}) {
     const phi = (z) => Math.exp(-z * z / 2) / Math.sqrt(2 * Math.PI);
     const Phi = (z) => 0.5 * (1 + Math.tanh(z * 0.7978845608 * (1 + 0.044715 * z * z)));
     for (const add of sizes) {
-      if (add < minAdd || add > stack) continue;
+      if (add <= toCall || add > stack) continue;
+      if (add < minAdd && add !== stack) continue; // 最小額未満はオールインのみ
       const oppAdd = add - toCall; // 相手がコールに必要な追加分
       const required = oppAdd / (pot + add + oppAdd); // 相手のコールに必要な勝率
       const zCall = (required - oppMean) / sd;
@@ -210,11 +216,12 @@ function seededRng(seedString) {
 /**
  * アウツ抽出（場4枚・残り1枚の段階のみ）。
  * 引くと自分の役カテゴリが上がる残りカードを一覧する。
- * 相手の手札は使わない（残りカードは自分の手札＋場を除いた19枚。
+ * 相手の手札は使わない（残りカードは自分の手札＋場を除いた枚数:
+ * 25枚モード19枚・24枚モード18枚。ジョーカーありモードで
  * ジョーカーが残っていればアウツ候補に含まれる）。
  * 現在の役は6枚（手札2＋場4）から作れる最強の5枚のカテゴリ。
  */
-function outs(hole, board) {
+function outs(hole, board, { joker = true } = {}) {
   if (board.length !== 4) return null;
   const six = [...hole, ...board];
   let current = null;
@@ -223,8 +230,10 @@ function outs(hole, board) {
     if (!current || compareEval(ev, current) > 0) current = ev;
   }
   const known = new Set(six);
+  if (!joker && known.has('JOKER')) throw new Error('ジョーカーなしモードにジョーカーは含まれません');
+  const deck = buildDeck(joker);
   const cards = [];
-  for (const card of buildDeck()) {
+  for (const card of deck) {
     if (known.has(card)) continue;
     const ev = evaluate7([...six, card]);
     if (ev.category > current.category) cards.push({ card, name: ev.name });
@@ -235,7 +244,7 @@ function outs(hole, board) {
     cards: cards.map((c) => c.card),
     details: cards,
     count: cards.length,
-    remaining: buildDeck().length - six.length,
+    remaining: deck.length - six.length,
   };
 }
 

@@ -1,0 +1,15 @@
+{
+  "name": "ローカード捨てちゃったポーカー",
+  "short_name": "ローカードポーカー",
+  "description": "9〜Aだけの24枚／ジョーカー入り25枚ヘッズアップ。招待URLを開けばすぐ対戦、1試合5〜10分で決着。",
+  "lang": "ja",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#084d26",
+  "theme_color": "#0b6b34",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

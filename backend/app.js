@@ -107,6 +107,7 @@ function createHandler(store) {
           creatorToken,
           mode: body.mode === 'cpu' ? 'cpu' : 'human',
           difficulty: body.difficulty || 'medium',
+          joker: body.joker !== false,
           now: nowSec(),
           ttlDays: TTL_DAYS,
         });
@@ -116,6 +117,17 @@ function createHandler(store) {
           token: creatorToken,
           invitePath: `/?room=${room.roomId}`,
           view: game.playerView(room, 0),
+        });
+      }
+      if (routeKey === 'GET /rooms/{roomId}/info') {
+        // 参加前のルール確認用（モードと参加可否のみ。手札等の秘匿情報は含めない）
+        const room = await store.getRoom(params.roomId);
+        if (!room) return response(404, { error: 'ルームが見つかりません' });
+        return response(200, {
+          roomId: room.roomId, mode: room.mode,
+          joker: !!room.joker, deckSize: room.joker ? 25 : 24,
+          status: room.status, opponentJoined: room.players[1].joined,
+          hostName: room.players[0].name,
         });
       }
       if (routeKey === 'GET /rooms/{roomId}') {
@@ -131,6 +143,9 @@ function createHandler(store) {
         room.version += 1;
         await store.putRoom(room, expected);
         return response(200, { token: joinToken, view: game.playerView(room, 1) });
+      }
+      if (routeKey === 'POST /rooms/{roomId}/agree') {
+        return await mutate(params.roomId, body.p, (room, idx) => game.agreeRoom(room, idx));
       }
       if (routeKey === 'POST /rooms/{roomId}/action') {
         return await mutate(params.roomId, body.p, (room, idx) =>

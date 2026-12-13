@@ -11,11 +11,18 @@ const { createHandler, createMemoryStore } = require('../backend/app');
 
 const handler = createHandler(createMemoryStore());
 const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'index.html'));
+const STATIC_FILES = {
+  '/manifest.json': ['manifest.json', 'application/manifest+json; charset=utf-8'],
+  '/sw.js': ['sw.js', 'application/javascript; charset=utf-8'],
+  '/icon.svg': ['icon.svg', 'image/svg+xml'],
+};
 
 const ROUTES = [
   ['POST', /^\/rooms$/, 'POST /rooms', []],
   ['GET', /^\/rooms\/([A-Z0-9]{8})$/, 'GET /rooms/{roomId}', ['roomId']],
+  ['GET', /^\/rooms\/([A-Z0-9]{8})\/info$/, 'GET /rooms/{roomId}/info', ['roomId']],
   ['POST', /^\/rooms\/([A-Z0-9]{8})\/join$/, 'POST /rooms/{roomId}/join', ['roomId']],
+  ['POST', /^\/rooms\/([A-Z0-9]{8})\/agree$/, 'POST /rooms/{roomId}/agree', ['roomId']],
   ['POST', /^\/rooms\/([A-Z0-9]{8})\/action$/, 'POST /rooms/{roomId}/action', ['roomId']],
   ['POST', /^\/rooms\/([A-Z0-9]{8})\/next$/, 'POST /rooms/{roomId}/next', ['roomId']],
 ];
@@ -25,6 +32,12 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/' || url.pathname === '/index.html') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(indexHtml);
+    return;
+  }
+  if (STATIC_FILES[url.pathname]) {
+    const [file, type] = STATIC_FILES[url.pathname];
+    res.writeHead(200, { 'Content-Type': type });
+    res.end(fs.readFileSync(path.join(__dirname, '..', 'frontend', file)));
     return;
   }
   if (url.pathname === '/config.js') {

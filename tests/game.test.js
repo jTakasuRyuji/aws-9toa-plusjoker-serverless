@@ -12,12 +12,14 @@ function deckFor(p0, p1, board) {
   const rest = hand.buildDeck().filter((c) => !used.has(c));
   return [...rest, ...[...board].reverse(), ...[...p1].reverse(), ...[...p0].reverse()];
 }
-function makeRoom({ p0 = ['As', 'Ah'], p1 = ['9c', '10d'], board = ['10s', 'Js', 'Qs', 'Ks', '9d'], dealerIdx = 0 } = {}) {
+function makeRoom({ p0 = ['As', 'Ah'], p1 = ['9c', '10d'], board = ['10s', 'Js', 'Qs', 'Ks', '9d'], dealerIdx = 0, joker = true } = {}) {
   const room = game.createRoom({
     roomId: 'TEST1234', creatorName: 'A', creatorToken: 'tok1',
-    mode: 'human', now: 1700000000, deck: deckFor(p0, p1, board), dealerIdx,
+    mode: 'human', joker, now: 1700000000, deck: deckFor(p0, p1, board), dealerIdx,
   });
   game.joinRoom(room, { name: 'B', token: 'tok2' });
+  game.agreeRoom(room, 0);
+  game.agreeRoom(room, 1);
   return room;
 }
 const totalChips = (room) => room.players.reduce((s, p) => s + p.chips + p.committed, 0);
@@ -216,6 +218,8 @@ test('ブラインド不足のオールイン投稿（SB・BB両ケース）', (
   room.players[0].chips = 1;
   room.players[1].chips = 99;
   game.joinRoom(room, { name: 'B', token: 'tok2' });
+  game.agreeRoom(room, 0);
+  game.agreeRoom(room, 1);
   assert.equal(room.board.length, 5);
   assert.equal(room.status, 'HAND_END');
   assert.equal(room.players[0].chips, 2); // メインポット2枚を獲得
@@ -230,6 +234,8 @@ test('ブラインド不足のオールイン投稿（SB・BB両ケース）', (
   room2.players[0].chips = 99;
   room2.players[1].chips = 1;
   game.joinRoom(room2, { name: 'B', token: 'tok2' });
+  game.agreeRoom(room2, 0);
+  game.agreeRoom(room2, 1);
   assert.equal(room2.board.length, 5);
   assert.equal(room2.status, 'GAME_END');
   assert.equal(room2.players[0].chips, 100);
@@ -284,6 +290,8 @@ test('21ハンド目以降はオールイン対決（自動オールイン・即
     now: 1700000000, deck: tieDeck(), dealerIdx: 0,
   });
   game.joinRoom(room, { name: 'B', token: 'tok2' });
+  game.agreeRoom(room, 0);
+  game.agreeRoom(room, 1);
   game.applyAction(room, 0, { action: 'fold' });
   assert.equal(room.status, 'HAND_END');
   // 第21ハンドへジャンプ。場のSFでスプリットになる山札を仕込む
@@ -416,6 +424,7 @@ test('CPU対戦が最後まで進み、チップ総数は常に100', () => {
     roomId: 'CPUTEST1', creatorName: 'A', creatorToken: 'tok1',
     mode: 'cpu', difficulty: 'medium', now: 1700000000, rng,
   });
+  game.agreeRoom(room, 0, rng); // CPU戦はホスト同意で開始
   let steps = 0;
   while (room.status !== 'GAME_END' && steps < 3000) {
     steps++;
@@ -434,7 +443,7 @@ test('CPU対戦が最後まで進み、チップ総数は常に100', () => {
 });
 
 // ---------- APIハンドラ ----------
-test('API: ルーム作成→招待参加は先着1名、2人目は409', async () => {
+test('API: ルーム作成→招待参加は先着1名、2人目は409。双方同意で開始', async () => {
   const handler = createHandler(createMemoryStore());
   const created = await handler({
     routeKey: 'POST /rooms', body: JSON.stringify({ name: 'A', mode: 'human' }),
@@ -450,8 +459,23 @@ test('API: ルーム作成→招待参加は先着1名、2人目は409', async (
   });
   assert.equal(joined.statusCode, 200);
   const joinBody = JSON.parse(joined.body);
-  assert.equal(joinBody.view.status, 'BET1');
+  assert.equal(joinBody.view.status, 'WAITING'); // 同意前は開始しない
+  assert.equal(joinBody.view.waitingFor, 'your_agreement');
   assert.equal(joinBody.view.players[0].hand, null); // 相手手札は伏せる
+
+  // 片方だけ同意では開始しない
+  const agreeB = await handler({
+    routeKey: 'POST /rooms/{roomId}/agree', pathParameters: { roomId },
+    body: JSON.stringify({ p: joinBody.token }),
+  });
+  assert.equal(JSON.parse(agreeB.body).status, 'WAITING');
+  assert.equal(JSON.parse(agreeB.body).waitingFor, 'opponent_agreement');
+  // 双方同意で開始
+  const agreeA = await handler({
+    routeKey: 'POST /rooms/{roomId}/agree', pathParameters: { roomId },
+    body: JSON.stringify({ p: token }),
+  });
+  assert.equal(JSON.parse(agreeA.body).status, 'BET1');
 
   const second = await handler({
     routeKey: 'POST /rooms/{roomId}/join', pathParameters: { roomId },
@@ -473,14 +497,20 @@ test('API: ルーム作成→招待参加は先着1名、2人目は409', async (
   assert.equal(JSON.parse(mine.body).players[0].hand.length, 2);
 });
 
-test('API: CPU対戦は作成直後から開始し、行動が進む', async () => {
+test('API: CPU対戦はホスト同意で開始し、行動が進む', async () => {
   const handler = createHandler(createMemoryStore());
   const created = await handler({
     routeKey: 'POST /rooms',
     body: JSON.stringify({ name: 'A', mode: 'cpu', difficulty: 'weak' }),
   });
   assert.equal(created.statusCode, 201);
-  const { roomId, token, view } = JSON.parse(created.body);
+  const { roomId, token } = JSON.parse(created.body);
+  assert.equal(JSON.parse(created.body).view.status, 'WAITING'); // 同意前
+  const agreed = await handler({
+    routeKey: 'POST /rooms/{roomId}/agree', pathParameters: { roomId },
+    body: JSON.stringify({ p: token }),
+  });
+  const view = JSON.parse(agreed.body);
   assert.ok(['BET1', 'BET2', 'BET3', 'HAND_END', 'GAME_END'].includes(view.status));
   assert.deepEqual(view.blinds, { sb: 1, bb: 2, level: 1 });
   assert.equal(view.players[1].hand, null);
@@ -509,4 +539,164 @@ test('高速役判定evaluate7が全21通り評価と一致する（ジョーカ
     assert.equal(fast.category, brute.category, cards.join(' '));
     assert.deepEqual(fast.tiebreak, brute.tiebreak, cards.join(' '));
   }
+});
+
+// ---------- ジョーカーあり/なし・ルール同意 ----------
+test('デッキ24枚（ジョーカーなし）と25枚（ジョーカーあり）', () => {
+  assert.equal(hand.buildDeck(false).length, 24);
+  assert.ok(!hand.buildDeck(false).includes('JOKER'));
+  assert.equal(hand.buildDeck(true).length, 25);
+  assert.equal(hand.buildDeck().length, 25); // 既定はジョーカーあり
+});
+
+test('同意フロー: 片方だけ同意では開始せず、双方同意で開始（人間同士）', () => {
+  const room = game.createRoom({
+    roomId: 'TEST1234', creatorName: 'A', creatorToken: 'tok1',
+    mode: 'human', joker: false, now: 1700000000, dealerIdx: 0,
+  });
+  assert.equal(room.status, 'WAITING');
+  assert.equal(room.joker, false);
+  // 相手未参加でもホストは先に同意できる
+  game.agreeRoom(room, 0);
+  assert.equal(room.status, 'WAITING');
+  assert.equal(game.playerView(room, 0, { withStats: false }).waitingFor, 'opponent_join');
+  game.joinRoom(room, { name: 'B', token: 'tok2' });
+  assert.equal(room.status, 'WAITING'); // 参加だけでは開始しない
+  assert.equal(game.playerView(room, 1, { withStats: false }).waitingFor, 'your_agreement');
+  game.agreeRoom(room, 1);
+  assert.equal(room.status, 'BET1'); // 双方同意で開始
+  assert.equal(room.handNumber, 1);
+  // 開始後の同意は冪等
+  game.agreeRoom(room, 0);
+  assert.equal(room.status, 'BET1');
+  const view = game.playerView(room, 0, { withStats: false });
+  assert.equal(view.joker, false);
+  assert.equal(view.deckSize, 24);
+  assert.equal(view.waitingFor, null);
+  assert.ok(view.players.every((pl) => pl.agreed));
+  // 24枚モードでは山札・手札・場にジョーカーが存在しない
+  const allCards = [...room.deck, ...room.boardFull, ...room.players.flatMap((pl) => pl.hand)];
+  assert.ok(!allCards.includes('JOKER'));
+  assert.equal(allCards.length, 24);
+});
+
+test('同意フロー: CPU戦はホスト同意のみで開始', () => {
+  const room = game.createRoom({
+    roomId: 'TEST1234', creatorName: 'A', creatorToken: 'tok1',
+    mode: 'cpu', difficulty: 'medium', joker: false, now: 1700000000,
+    rng: cpu.seededRng('cpu-consent'),
+  });
+  assert.equal(room.status, 'WAITING');
+  assert.equal(room.players[1].agreed, true); // CPUは同意済み扱い
+  assert.equal(game.playerView(room, 0, { withStats: false }).waitingFor, 'your_agreement');
+  game.agreeRoom(room, 0, cpu.seededRng('cpu-consent2'));
+  assert.notEqual(room.status, 'WAITING');
+  assert.ok(![...room.deck, ...room.boardFull].includes('JOKER'));
+});
+
+test('24枚モードの勝率・アウツ（残り18枚、ジョーカーはアウツに出ない）', () => {
+  const o = cpu.outs(['Kd', 'Qd'], ['Jd', '10d', '9c', 'Ah'], { joker: false });
+  assert.equal(o.currentName, 'ストレート');
+  assert.deepEqual([...o.cards].sort(), ['9d', 'Ad']);
+  assert.equal(o.remaining, 18);
+  // 場4枚の全列挙: 相手C(18,2)=153通り × 残り16枚
+  const turn = cpu.equity(['As', 'Ks'], ['Qs', 'Js', '9d', '10c'], { joker: false });
+  assert.equal(turn.samples, 153 * 16);
+  assert.equal(turn.exact, true);
+  // ジョーカーなしモードにジョーカーが混ざったらエラー
+  assert.throws(() => cpu.equity(['JOKER', 'As'], [], { joker: false }), /ジョーカーなし/);
+  assert.throws(() => cpu.outs(['JOKER', 'Kd'], ['Jd', '10d', '9c', 'Ah'], { joker: false }), /ジョーカーなし/);
+  // 24枚でも強い手は弱い手より勝率が高い
+  const aa = cpu.equity(['As', 'Ah'], [], { rng: cpu.seededRng('aa24'), joker: false });
+  const weak = cpu.equity(['9c', '10d'], [], { rng: cpu.seededRng('91024'), joker: false });
+  assert.ok(aa.equity > weak.equity, `AA=${aa.equity} 9To=${weak.equity}`);
+});
+
+test('24枚モードでも役序列は共通（フラッシュ＞SF＞フォー、ストレート＜ツーペア）', () => {
+  const flush = hand.evaluate7(['As', 'Ks', 'Qs', 'Js', '9s', '9c', '10d']);
+  const sf = hand.evaluate7(['9s', '10s', 'Js', 'Qs', 'Ks', '9c', '10d']);
+  assert.equal(flush.name, 'フラッシュ');
+  assert.ok(hand.compareEval(flush, sf) > 0);
+  const straightVsTwoPair = hand.evaluate7(['9c', '10d', 'Jh', 'Qc', 'Kd', '9d', '10h']);
+  assert.equal(straightVsTwoPair.name, 'ツーペア');
+});
+
+test('API: joker=falseで24枚ルーム作成、infoで参加前にモード確認できる', async () => {
+  const handler = createHandler(createMemoryStore());
+  const created = await handler({
+    routeKey: 'POST /rooms',
+    body: JSON.stringify({ name: 'A', mode: 'human', joker: false }),
+  });
+  assert.equal(created.statusCode, 201);
+  const { roomId, view } = JSON.parse(created.body);
+  assert.equal(view.joker, false);
+  assert.equal(view.deckSize, 24);
+  assert.equal(view.status, 'WAITING');
+  const info = await handler({
+    routeKey: 'GET /rooms/{roomId}/info', pathParameters: { roomId },
+  });
+  assert.equal(info.statusCode, 200);
+  const infoBody = JSON.parse(info.body);
+  assert.equal(infoBody.joker, false);
+  assert.equal(infoBody.deckSize, 24);
+  assert.equal(infoBody.hostName, 'A');
+  assert.equal(infoBody.opponentJoined, false);
+});
+
+test('ベット/レイズはパターン化（2倍・3倍・6倍・オールイン）CPUも同じ', () => {
+  // ベット: BB2の2/3/6倍 = 4/6/12枚 + オールイン
+  const bet = cpu.rankActions(
+    { hole: ['As', 'Ah'], board: [], pot: 3, toCall: 0, stack: 48, myBet: 0, currentBet: 0, minRaise: 2 },
+    { rng: cpu.seededRng('pattern-bet'), samples: 500 });
+  const betAmounts = bet.candidates.filter((c) => c.action === 'bet').map((c) => c.amount).sort((a, b) => a - b);
+  assert.deepEqual(betAmounts, [4, 6, 12, 48]);
+  // レイズ: 現在のベット4枚の2/3/6倍まで = 8/12/24枚 + オールイン
+  const raise = cpu.rankActions(
+    { hole: ['As', 'Ah'], board: [], pot: 9, toCall: 3, stack: 47, myBet: 1, currentBet: 4, minRaise: 2 },
+    { rng: cpu.seededRng('pattern-raise'), samples: 500 });
+  const raiseAmounts = raise.candidates.filter((c) => c.action === 'raise').map((c) => c.amount).sort((a, b) => a - b);
+  assert.deepEqual(raiseAmounts, [8, 12, 24, 48]);
+  // スタック不足で届かない倍率は出さず、オールインに丸める（重複なし）
+  const short = cpu.rankActions(
+    { hole: ['As', 'Ah'], board: [], pot: 9, toCall: 3, stack: 9, myBet: 1, currentBet: 4, minRaise: 2 },
+    { rng: cpu.seededRng('pattern-short'), samples: 500 });
+  const shortAmounts = short.candidates.filter((c) => c.action === 'raise').map((c) => c.amount).sort((a, b) => a - b);
+  assert.deepEqual(shortAmounts, [8, 10]); // 3倍12・6倍24は届かない。オールイン合計10枚のみ
+});
+
+test('フロント: レイズメニュー（2倍・3倍・6倍・オールイン・キャンセル）があり金額±調整はない', () => {
+  const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'frontend', 'index.html'), 'utf8');
+  assert.ok(html.includes('data-raise-amount'));
+  assert.ok(html.includes('キャンセル'));
+  assert.ok(html.includes('24枚でスタート') && html.includes('25枚でスタート'));
+  assert.ok(html.includes('ルールに同意する'));
+  assert.ok(!html.includes('amt-plus') && !html.includes('金額プリセット'));
+});
+
+test('バージョン表示・手番通知・BB表記・PWA（Issue #7/#9/#10/#5）', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const root = path.join(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'frontend', 'index.html'), 'utf8');
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  // #7 バージョンはpackage.jsonと連動
+  assert.ok(html.includes(`const APP_VERSION = '${pkg.version}'`), 'APP_VERSIONがpackage.jsonと一致');
+  assert.ok(html.includes('app-version'));
+  // #9 手番通知（振動＋音、ミュート切替、localStorage）
+  assert.ok(html.includes('navigator.vibrate'));
+  assert.ok(html.includes('AudioContext'));
+  assert.ok(html.includes('poker_sound'));
+  // #10 BB倍率表記オプション（localStorage保存、2倍（6枚）⇔3BB）
+  assert.ok(html.includes('poker_bb_notation'));
+  assert.ok(html.includes('fmtAmt'));
+  assert.ok(html.includes('${o.label}（${o.amount}枚）'));
+  // #5 PWA: manifest・Service Worker・アイコン
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'frontend', 'manifest.json'), 'utf8'));
+  assert.equal(manifest.display, 'standalone');
+  assert.ok(manifest.icons.some((i) => i.src === '/icon.svg'));
+  const sw = fs.readFileSync(path.join(root, 'frontend', 'sw.js'), 'utf8');
+  assert.ok(sw.includes("startsWith('/rooms')"), 'APIはネットワーク優先');
+  assert.ok(fs.existsSync(path.join(root, 'frontend', 'icon.svg')));
+  assert.ok(html.includes('rel="manifest"'));
+  assert.ok(html.includes("serviceWorker.register('/sw.js')"));
 });

@@ -55,9 +55,20 @@ aws s3 cp frontend/config.js "s3://${BUCKET_NAME}/config.js" \
   --cache-control "no-cache, no-store, must-revalidate" \
   --content-type "application/javascript; charset=utf-8"
 
+# PWA用静的アセット（manifest / Service Worker / アイコン）
+aws s3 cp frontend/manifest.json "s3://${BUCKET_NAME}/manifest.json" \
+  --cache-control "no-cache, no-store, must-revalidate" \
+  --content-type "application/manifest+json; charset=utf-8"
+aws s3 cp frontend/sw.js "s3://${BUCKET_NAME}/sw.js" \
+  --cache-control "no-cache, no-store, must-revalidate" \
+  --content-type "application/javascript; charset=utf-8"
+aws s3 cp frontend/icon.svg "s3://${BUCKET_NAME}/icon.svg" \
+  --cache-control "public, max-age=86400" \
+  --content-type "image/svg+xml"
+
 aws cloudfront create-invalidation \
   --distribution-id "${DIST_ID}" \
-  --paths "/index.html" "/config.js" > /dev/null
+  --paths "/index.html" "/config.js" "/manifest.json" "/sw.js" "/icon.svg" > /dev/null
 
 echo ""
 echo "============================================================"

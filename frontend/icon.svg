@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#0b6b34"/>
+  <rect x="36" y="36" width="440" height="440" rx="76" fill="none" stroke="#f5b301" stroke-width="14"/>
+  <g transform="rotate(-10 196 256)">
+    <rect x="116" y="116" width="160" height="224" rx="20" fill="#ffffff" stroke="#8fa1b5" stroke-width="6"/>
+    <text x="140" y="176" font-family="Georgia,serif" font-size="56" font-weight="bold" fill="#111827">A</text>
+    <text x="158" y="300" font-size="110" fill="#111827">♠</text>
+  </g>
+  <g transform="rotate(10 330 256)">
+    <rect x="250" y="116" width="160" height="224" rx="20" fill="#fde68a" stroke="#92400e" stroke-width="6"/>
+    <text x="272" y="176" font-family="Georgia,serif" font-size="48" font-weight="bold" fill="#7c2d12">Jo</text>
+    <text x="292" y="300" font-size="110" fill="#7c3aed">★</text>
+  </g>
+</svg>
