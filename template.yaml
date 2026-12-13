@@ -1,0 +1,252 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: ローカード捨てちゃったポーカー aws-9toa-plusjoker-serverless (CloudFront + S3 + HTTP API + Lambda Node.js + DynamoDB)
+
+Parameters:
+  CorsAllowOrigin:
+    Type: String
+    Default: ''
+    Description: 'CORS Allow-Origin (空欄時は自動生成されるCloudFront URLのみ許可。開発時のみ * 等を指定)'
+  TtlDays:
+    Type: Number
+    Default: 365
+    MinValue: 1
+    MaxValue: 3650
+    Description: 'ルーム・履歴データの自動削除日数 (DynamoDB TTL、初期値1年)'
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90]
+    Description: 'Lambda実行ログの保持日数 (CloudWatch Logs)'
+  AlertEmail:
+    Type: String
+    Default: ''
+    Description: '予算アラート通知先メールアドレス (空欄の場合はAWS Budgetsを作成しない)'
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 3
+    MinValue: 1
+    Description: '月額予算アラート閾値 (USD / アカウント全体)'
+
+Conditions:
+  HasCustomCorsOrigin: !Not [!Equals [!Ref CorsAllowOrigin, '']]
+  EnableBudgetAlert: !Not [!Equals [!Ref AlertEmail, '']]
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures:
+      - arm64
+    Timeout: 10
+    MemorySize: 256
+
+Resources:
+  # ==========================================
+  # 1. DynamoDB (ルーム・履歴)
+  # ==========================================
+  PokerRoomsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: roomId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: roomId
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  # ==========================================
+  # 2. Frontend (非公開 S3 + CloudFront OAC)
+  # ==========================================
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  CloudFrontOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub '${AWS::StackName}-oac'
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  CloudFrontDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        DefaultRootObject: index.html
+        PriceClass: PriceClass_200
+        Origins:
+          - Id: S3FrontendOrigin
+            DomainName: !GetAtt FrontendBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt CloudFrontOAC.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+        DefaultCacheBehavior:
+          TargetOriginId: S3FrontendOrigin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS]
+          CachedMethods: [GET, HEAD]
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+        CustomErrorResponses:
+          # SPAルーティング対応 (/?room={roomId}&p={token})
+          - ErrorCode: 403
+            ResponseCode: 200
+            ResponsePagePath: /index.html
+          - ErrorCode: 404
+            ResponseCode: 200
+            ResponsePagePath: /index.html
+
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontServicePrincipal
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub '${FrontendBucket.Arn}/*'
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${CloudFrontDistribution}'
+
+  # ==========================================
+  # 3. API Gateway (HTTP API) + Lambda + LogGroup
+  # ==========================================
+  PokerHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - !If
+            - HasCustomCorsOrigin
+            - !Ref CorsAllowOrigin
+            - !Sub 'https://${CloudFrontDistribution.DomainName}'
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 50
+        ThrottlingBurstLimit: 200
+      RouteSettings:
+        'POST /rooms':
+          ThrottlingRateLimit: 1
+          ThrottlingBurstLimit: 2
+
+  PokerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api'
+      RetentionInDays: !Ref LogRetentionDays
+
+  PokerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: app.handler
+      LoggingConfig:
+        LogGroup: !Ref PokerFunctionLogGroup
+      Environment:
+        Variables:
+          ROOMS_TABLE: !Ref PokerRoomsTable
+          TTL_DAYS: !Ref TtlDays
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref PokerRoomsTable
+      Events:
+        CreateRoom:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PokerHttpApi
+            Path: /rooms
+            Method: POST
+        GetRoom:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PokerHttpApi
+            Path: /rooms/{roomId}
+            Method: GET
+        JoinRoom:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PokerHttpApi
+            Path: /rooms/{roomId}/join
+            Method: POST
+        Action:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PokerHttpApi
+            Path: /rooms/{roomId}/action
+            Method: POST
+        NextHand:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PokerHttpApi
+            Path: /rooms/{roomId}/next
+            Method: POST
+
+  # ==========================================
+  # 4. AWS Budgets (任意の月額コスト監視)
+  # ==========================================
+  MonthlyBudgetAlert:
+    Type: AWS::Budgets::Budget
+    Condition: EnableBudgetAlert
+    Properties:
+      Budget:
+        BudgetName: !Sub '${AWS::StackName}-monthly-budget'
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref MonthlyBudgetUsd
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref AlertEmail
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref AlertEmail
+
+Outputs:
+  ApiEndpoint:
+    Description: 'HTTP API Endpoint URL'
+    Value: !Sub 'https://${PokerHttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+  CloudFrontUrl:
+    Description: 'Frontend URL'
+    Value: !Sub 'https://${CloudFrontDistribution.DomainName}'
+  CloudFrontDistributionId:
+    Description: 'CloudFront Distribution ID (キャッシュ無効化用)'
+    Value: !Ref CloudFrontDistribution
+  FrontendBucketName:
+    Description: 'S3 Bucket for static files'
+    Value: !Ref FrontendBucket
+  RoomsTableName:
+    Description: 'DynamoDB Rooms Table Name'
+    Value: !Ref PokerRoomsTable

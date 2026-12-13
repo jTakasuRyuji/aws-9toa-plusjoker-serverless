@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ローカード捨てちゃったポーカー｜9〜A＋ジョーカーの25枚ヘッズアップ</title>
+<script src="/config.js" onerror="window.POKER_CONFIG = window.POKER_CONFIG || {};"></script>
+<style>
+  :root { --felt:#0b6b34; --felt2:#084d26; --panel:rgba(4,47,30,.72); --navy:#071b33;
+    --accent:#f5b301; --text:#f8fafc; --muted:#cbd5e1; --danger:#dc2626; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif; color:var(--text);
+    background:radial-gradient(120% 90% at 50% 0%, #128a44 0%, var(--felt) 42%, var(--felt2) 78%, #052e1b 100%) fixed; min-height:100vh; }
+  .wrap { max-width:640px; margin:0 auto; padding:10px 12px 18px; }
+  h1 { font-size:1.2rem; margin:0 0 10px; padding:10px 14px; background:linear-gradient(180deg,#0a2444,var(--navy));
+    border:2px solid #123a68; border-radius:12px; box-shadow:0 4px 14px rgba(0,0,0,.45); }
+  h1 small { display:block; font-size:.78rem; color:var(--muted); font-weight:600; margin-top:2px; }
+  .card { background:var(--panel); border:1px solid rgba(255,255,255,.16); border-radius:14px; padding:14px; margin:10px 0;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.12), 0 6px 18px rgba(0,0,0,.35); }
+  button { font-size:1rem; min-height:48px; padding:10px 14px; border:2px solid rgba(0,0,0,.35); border-radius:10px;
+    background:linear-gradient(180deg,#ffd23e,var(--accent)); color:#1c1917; font-weight:800; cursor:pointer;
+    box-shadow:0 4px 0 rgba(0,0,0,.45); }
+  button:active:not(:disabled) { transform:translateY(2px); box-shadow:0 2px 0 rgba(0,0,0,.45); }
+  button:disabled { background:linear-gradient(180deg,#64748b,#475569); color:#cbd5e1; opacity:.5; cursor:default; box-shadow:none; filter:grayscale(.6); }
+  button.sub { background:linear-gradient(180deg,#e2e8f0,#cbd5e1); }
+  button.danger { background:linear-gradient(180deg,#f43f3f,var(--danger)); color:#fff; }
+  button.pass-btn { background:linear-gradient(180deg,#5b7a99,#3d5875); color:#fff; }
+  input[type=text], select { font-size:1rem; padding:11px; border-radius:8px; border:1px solid #a8a29e; width:100%; margin:6px 0; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+  .muted { color:var(--muted); font-size:.9rem; }
+  .err { color:#fecaca; }
+  .urlbox { word-break:break-all; background:rgba(3,32,20,.85); padding:10px; border-radius:8px; font-size:.85rem; }
+  .table { border:10px solid #4a2c14; outline:2px solid #7c4a21; border-radius:22px; padding:12px;
+    background:radial-gradient(110% 100% at 50% 38%, #12924a 0%, #0b6b34 55%, #07502a 100%);
+    box-shadow:inset 0 0 0 3px rgba(255,255,255,.08), inset 0 0 46px rgba(0,0,0,.5), 0 10px 26px rgba(0,0,0,.5); }
+  .nameplate { display:inline-flex; gap:10px; align-items:center; flex-wrap:wrap; background:linear-gradient(180deg,#0a2444,var(--navy));
+    border:2px solid #1d4e79; border-radius:10px; padding:6px 12px; box-shadow:0 3px 0 rgba(0,0,0,.45); font-weight:700; }
+  .nameplate .score { color:var(--accent); font-weight:800; }
+  .badge { font-size:.72rem; font-weight:800; padding:2px 7px; border-radius:5px; background:#334155; color:#fff; }
+  .badge.allin { background:var(--danger); }
+  .badge.folded { background:#475569; }
+  .cards { display:flex; gap:6px; margin:8px 0; min-height:84px; align-items:center; }
+  .cards.center { justify-content:center; }
+  /* カード: CSSで新規描画（素材コピーなし）。4色デッキ方式 ♠黒 ♥赤 ♦青 ♣緑 */
+  .pcard { position:relative; width:58px; aspect-ratio:5/7; flex:0 0 auto;
+    background:linear-gradient(160deg,#ffffff 0%,#f4f6f9 55%,#dde4ec 100%);
+    border:2px solid #8fa1b5; border-radius:9px;
+    box-shadow:0 3px 0 rgba(0,0,0,.45), inset 0 0 0 2px rgba(255,255,255,.9), inset 0 -10px 14px rgba(100,116,139,.18);
+    color:#111827; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+  .pcard.suit-s { color:#111827; }
+  .pcard.suit-h { color:#dc2626; }
+  .pcard.suit-d { color:#2563eb; }
+  .pcard.suit-c { color:#16a34a; }
+  .pcard .corner { position:absolute; top:3px; left:5px; font-weight:900; font-size:1rem; line-height:1.02; text-align:center;
+    font-family:Georgia,"Times New Roman",serif; }
+  .pcard .corner small { display:block; font-size:.82rem; }
+  .pcard .corner.br { top:auto; left:auto; bottom:3px; right:5px; transform:rotate(180deg); }
+  .pcard .pip { font-size:2.15rem; line-height:1; text-shadow:0 2px 3px rgba(0,0,0,.18); }
+  .pcard .face-rank { font-family:Georgia,"Times New Roman",serif; font-size:2rem; font-weight:900; line-height:1;
+    text-shadow:0 2px 3px rgba(0,0,0,.16); }
+  .pcard.joker { color:#7c2d12;
+    background:linear-gradient(160deg,#fff7d6 0%,#fde68a 42%,#f5b301 78%,#d97706 100%);
+    border-color:#92400e;
+    box-shadow:0 3px 0 rgba(0,0,0,.45), inset 0 0 0 2px rgba(255,255,255,.75), inset 0 -10px 14px rgba(146,64,14,.35); }
+  .pcard.joker .corner { font-size:.92rem; letter-spacing:.02em; }
+  .pcard.joker .pip { color:#7c3aed; text-shadow:0 2px 4px rgba(124,58,237,.4); }
+  .pcard.back { background:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44'%3E%3Ctext x='2' y='16' font-size='15' fill='%23e2e8f0'%3E%E2%99%A0%3C/text%3E%3Ctext x='24' y='16' font-size='15' fill='%23f87171'%3E%E2%99%A5%3C/text%3E%3Ctext x='2' y='38' font-size='15' fill='%2360a5fa'%3E%E2%99%A6%3C/text%3E%3Ctext x='24' y='38' font-size='15' fill='%234ade80'%3E%E2%99%A3%3C/text%3E%3C/svg%3E"),
+      linear-gradient(160deg,#1d4e79,#0a2444 70%);
+    border-color:#d7e3da;
+    box-shadow:inset 0 0 0 3px rgba(215,227,218,.85), inset 0 0 0 6px rgba(10,36,68,.9), inset 0 0 22px rgba(0,0,0,.55), 0 3px 0 rgba(0,0,0,.5); }
+  /* 配牌・フリップ演出 */
+  .pcard-wrap { position:relative; width:58px; aspect-ratio:5/7; flex:0 0 auto; perspective:650px; }
+  .pcard-wrap.deal { animation:dealIn .45s cubic-bezier(.2,.8,.3,1.15) both; animation-delay:var(--deal-delay,0ms); }
+  @keyframes dealIn {
+    from { transform:translate(var(--dx,0px),var(--dy,-36px)) rotate(var(--rot,-7deg)) scale(.82); opacity:0; }
+    to { transform:translate(0,0) rotate(0deg) scale(1); opacity:1; }
+  }
+  .pcard-inner { position:relative; width:100%; height:100%; transform-style:preserve-3d; }
+  .pcard-inner.flip { animation:flipIn .6s cubic-bezier(.25,.7,.3,1.1) both;
+    animation-delay:calc(var(--deal-delay,0ms) + 160ms); }
+  @keyframes flipIn { from { transform:rotateY(0deg); } to { transform:rotateY(180deg); } }
+  .pcard-face { position:absolute; inset:0; width:100%; height:100%; backface-visibility:hidden; -webkit-backface-visibility:hidden; }
+  .pcard-face.front { transform:rotateY(180deg); }
+  @media (prefers-reduced-motion: reduce) {
+    .pcard-wrap.deal, .pcard-inner.flip { animation:none; }
+    .pcard-inner.flip { transform:rotateY(180deg); }
+  }
+  .pcard.slot { background:rgba(0,0,0,.25); border:2px dashed rgba(255,255,255,.35); box-shadow:none; }
+  .pcard.small { width:38px; border-radius:6px; }
+  .pcard.small .pip { font-size:1.25rem; }
+  .pcard.small .face-rank { font-size:1.15rem; }
+  .pcard.small .corner { font-size:.74rem; top:2px; left:3px; }
+  .pcard.small .corner small { font-size:.62rem; }
+  .pcard.small .corner.br { display:none; }
+  .pcard.win { outline:3px solid var(--accent); outline-offset:1px; }
+  .pot-band { margin:8px -4px; padding:8px 12px; text-align:center; font-weight:800; font-size:1.05rem;
+    background:linear-gradient(180deg,rgba(7,27,51,.94),rgba(7,27,51,.86));
+    border-top:2px solid rgba(245,179,1,.65); border-bottom:2px solid rgba(245,179,1,.65); border-radius:10px; }
+  .pot-band .pot { color:var(--accent); }
+  .turn-banner { margin:8px 0 0; text-align:center; font-size:1.05rem; font-weight:800; padding:8px; border-radius:9px; }
+  .turn-banner.mine { background:linear-gradient(180deg,#ffd23e,var(--accent)); color:#1c1917; animation:turnPulse 1.4s ease-in-out infinite; }
+  .turn-banner.theirs { background:rgba(15,23,42,.75); color:var(--muted); }
+  @keyframes turnPulse { 0%,100%{box-shadow:0 0 0 rgba(245,179,1,0)} 50%{box-shadow:0 0 16px rgba(245,179,1,.85)} }
+  @media (prefers-reduced-motion: reduce) { .turn-banner.mine { animation:none; } }
+  .action-bar { position:sticky; bottom:8px; z-index:5; margin-top:10px; padding:10px;
+    background:linear-gradient(180deg,rgba(10,36,68,.97),rgba(7,27,51,.97)); border:2px solid #1d4e79; border-radius:14px;
+    box-shadow:0 8px 22px rgba(0,0,0,.55); }
+  .actions { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .actions button { padding:12px 4px; }
+  .amount-row { display:flex; align-items:center; gap:8px; margin-bottom:8px; font-weight:800; }
+  .amount-row button { min-height:40px; padding:4px 14px; }
+  .amount-row .amount { font-size:1.2rem; color:var(--accent); min-width:3.5em; text-align:center; }
+  .log { max-height:180px; overflow-y:auto; font-size:.88rem; line-height:1.6; }
+  .log div { border-bottom:1px solid rgba(255,255,255,.08); padding:2px 0; }
+  .result { text-align:center; font-size:1.05rem; font-weight:800; line-height:1.7; }
+  .result .win-name { color:var(--accent); }
+  .rules { line-height:1.65; font-size:.92rem; }
+  @media (max-width:480px) {
+    .wrap { padding:6px; }
+    .table { border-width:6px; padding:8px; border-radius:16px; }
+    .pcard { width:52px; }
+    .cards { min-height:76px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ローカード捨てちゃったポーカー<small>9〜A＋ジョーカーの25枚だけ。招待URLを開けばすぐヘッズアップ。</small></h1>
+  <div id="app"></div>
+</div>
+<script>
+'use strict';
+const API = (window.POKER_CONFIG && window.POKER_CONFIG.apiEndpoint) || '';
+const SUIT_MARK = { s:'♠', h:'♥', d:'♦', c:'♣' };
+const $app = document.getElementById('app');
+let pollTimer = null;
+let betAmount = null; // ベット/レイズの選択額（ラウンド総額）
+// オールイン対決のオートドロー演出: 場4枚 → 約3秒 → 5枚目 → 約3秒 → ショーダウン
+let pace = { key: null, stage: 2, timers: [] };
+function paceStage(view, roomId, token, isHost){
+  if (!view.result || !view.result.allInShowdown
+      || !['HAND_END', 'GAME_END'].includes(view.status)) return 2;
+  const key = `${roomId}:${view.result.hand}:${view.result.board.join(',')}`;
+  if (pace.key !== key) {
+    pace.timers.forEach(clearTimeout);
+    pace = { key, stage: 0, timers: [] };
+    for (const [stage, delay] of [[1, 3000], [2, 6000]]) {
+      pace.timers.push(setTimeout(() => {
+        if (pace.key === key) { pace.stage = stage; renderRoom(view, roomId, token, isHost); }
+      }, delay));
+    }
+  }
+  return pace.stage;
+}
+
+function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function api(method, path, body){
+  const res = await fetch(API + path, {
+    method, headers:{'Content-Type':'application/json'},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('エラー ' + res.status));
+  return data;
+}
+
+function cardFaceHtml(card, opts = {}){
+  const cls = `${opts.win ? 'win' : ''} ${opts.small ? 'small' : ''} ${opts.faceClass || ''}`;
+  if (card === 'JOKER') {
+    return `<div class="pcard joker ${cls}" title="ジョーカー（ワイルドカード）">
+      <div class="corner">Jo<small>★</small></div>
+      <div class="pip">★</div>
+      <div class="corner br">Jo<small>★</small></div></div>`;
+  }
+  const suit = card.slice(-1);
+  const rank = card.slice(0, -1) === '10' ? 'T' : card.slice(0, -1);
+  const center = ['J', 'Q', 'K', 'A'].includes(rank)
+    ? `<div class="face-rank">${rank}</div>`
+    : `<div class="pip">${SUIT_MARK[suit]}</div>`;
+  return `<div class="pcard suit-${suit} ${cls}">
+    <div class="corner">${esc(rank)}<small>${SUIT_MARK[suit]}</small></div>
+    ${center}
+    <div class="corner br">${esc(rank)}<small>${SUIT_MARK[suit]}</small></div></div>`;
+}
+
+function cardHtml(card, opts = {}){
+  if (!card && !opts.anim) return `<div class="pcard ${opts.slot ? 'slot' : 'back'}"></div>`;
+  if (!opts.anim || opts.small) return cardFaceHtml(card, opts);
+  const style = `--deal-delay:${opts.anim.delay || 0}ms;--dx:${opts.anim.dx || 0}px;`
+    + `--dy:${opts.anim.dy ?? -36}px;--rot:${opts.anim.rot ?? -7}deg`;
+  if (!card) { // 裏向き配牌（スライドのみ）
+    return `<div class="pcard-wrap deal" style="${style}"><div class="pcard back pcard-face"></div></div>`;
+  }
+  // 配牌スライド＋3Dフリップ（裏面→表面）
+  return `<div class="pcard-wrap deal" style="${style}"><div class="pcard-inner flip">
+    <div class="pcard back pcard-face"></div>
+    ${cardFaceHtml(card, { ...opts, faceClass: 'pcard-face front' })}
+  </div></div>`;
+}
+
+// 表示済みカードの差分管理: ポーリング再描画で再アニメーションしない
+const seenCards = new Set();
+let seenRoomId = null;
+function animFor(view, roomId, zone, index, card, delay, dy){
+  if (!card && zone !== 'opp-back') return null;
+  const key = `${roomId}:${view.handNumber}:${zone}:${index}:${card || 'back'}`;
+  const isNew = !seenCards.has(key);
+  seenCards.add(key);
+  if (!isNew || seenRoomId !== roomId) return null; // 初回描画は演出なしで登録のみ
+  return { delay, dy, dx: zone === 'board' ? 0 : (index === 0 ? -18 : 18), rot: index % 2 ? 6 : -7 };
+}
+
+const RULES_HTML = `<div class="card rules">
+  <strong>ルール</strong>
+  <ul>
+    <li>カードは9〜A＋ジョーカーの25枚だけ（ローカードは捨てちゃった）。ジョーカーは任意のカードとして使えるワイルドカード。スタック50枚（25BB）、ブラインド1/2スタートで2ハンドごとに上昇（1/2→2/4→3/6→5/10→8/16→13/26）。短期決戦です。</li>
+    <li>ボタン=SB。場が出る前のアクションはSBから、場が出た後はBBから。ベット/レイズの最小額はBB単位。</li>
+    <li>手札2枚 → アクション → 場が4枚いっきに開く → アクション → 場が1枚追加 → アクション → ショーダウン。</li>
+    <li>役の序列は出現率順の独自仕様: <strong>ファイブカード ＞ フラッシュ ＞ ストレートフラッシュ ＞ フォーカード ＞ スリーカード ＞ ツーペア ＞ ストレート ＞ ワンペア ＞ ハイカード</strong>。
+      ストレートは最頻出なのでツーペアより弱く、フラッシュはレアなのでストレートフラッシュより強い。
+      <strong>フルハウスはなし</strong>（スリーカード扱い）。ストレートは 9-T-J-Q-K / T-J-Q-K-A の2通りだけ。</li>
+    <li>21ハンド目以降は<strong>オールイン対決</strong>: 双方自動オールインで場を全て開いてショーダウン（ベットなし）。スプリットなら次のハンドも繰り返し。決着上限が構造的に保証されます。</li>
+    <li>チップを総取りしたら優勝。次のハンドへは双方OKで進む（CPU戦は即時）。</li>
+  </ul></div>`;
+
+function renderHome(error){
+  clearInterval(pollTimer);
+  const savedName = localStorage.getItem('poker_name') || '';
+  $app.innerHTML = `
+    ${error ? `<div class="card err">${esc(error)}</div>` : ''}
+    <div class="card">
+      <label>名前<input type="text" id="name" maxlength="20" value="${esc(savedName)}" placeholder="プレイヤー1"></label>
+      <div class="row" style="margin-top:8px">
+        <button id="create-human" style="flex:1">対戦ルームを作る（招待URL発行）</button>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <select id="difficulty" style="flex:1;width:auto">
+          <option value="weak">CPU 弱（見逃し率35%）</option>
+          <option value="medium" selected>CPU 中（見逃し率15%）</option>
+          <option value="strong">CPU 強（見逃し率0%）</option>
+        </select>
+        <button id="create-cpu" class="sub" style="flex:1">CPUと対戦（即開始）</button>
+      </div>
+      <p class="muted">インストール不要・アカウント登録不要。招待URLをLINE等で送れば、相手はタップしてすぐ対戦できます（先着1名で締め切り）。</p>
+    </div>
+    ${RULES_HTML}`;
+  const name = () => {
+    const v = document.getElementById('name').value.trim();
+    if (v) localStorage.setItem('poker_name', v);
+    return v || undefined;
+  };
+  document.getElementById('create-human').onclick = async () => {
+    try {
+      const r = await api('POST', '/rooms', { name: name(), mode: 'human' });
+      location.href = `/?room=${r.roomId}&p=${encodeURIComponent(r.token)}&host=1`;
+    } catch (e) { renderHome(e.message); }
+  };
+  document.getElementById('create-cpu').onclick = async () => {
+    try {
+      const r = await api('POST', '/rooms', {
+        name: name(), mode: 'cpu',
+        difficulty: document.getElementById('difficulty').value,
+      });
+      location.href = `/?room=${r.roomId}&p=${encodeURIComponent(r.token)}`;
+    } catch (e) { renderHome(e.message); }
+  };
+}
+
+function renderJoin(roomId, error){
+  clearInterval(pollTimer);
+  const savedName = localStorage.getItem('poker_name') || '';
+  $app.innerHTML = `
+    ${error ? `<div class="card err">${esc(error)}</div>` : ''}
+    <div class="card">
+      <p>対戦に招待されています（ルーム ${esc(roomId)}）。名前を入れて参加してください。</p>
+      <label>名前<input type="text" id="name" maxlength="20" value="${esc(savedName)}" placeholder="プレイヤー2"></label>
+      <div class="row" style="margin-top:8px"><button id="join" style="flex:1">参加して対戦開始</button></div>
+    </div>
+    ${RULES_HTML}`;
+  document.getElementById('join').onclick = async () => {
+    const v = document.getElementById('name').value.trim();
+    if (v) localStorage.setItem('poker_name', v);
+    try {
+      const r = await api('POST', `/rooms/${roomId}/join`, { name: v || undefined });
+      location.href = `/?room=${roomId}&p=${encodeURIComponent(r.token)}`;
+    } catch (e) { renderJoin(roomId, e.message); }
+  };
+}
+
+function playerPlate(view, idx){
+  const p = view.players[idx];
+  const badges = [
+    view.dealerIdx === idx ? '<span class="badge">ボタン/SB</span>' : '<span class="badge">BB</span>',
+    p.allIn && !p.folded ? '<span class="badge allin">オールイン</span>' : '',
+    p.folded ? '<span class="badge folded">フォールド</span>' : '',
+    view.turn === idx ? '<span class="badge" style="background:#b45309">手番</span>' : '',
+  ].join(' ');
+  return `<div class="nameplate">${esc(p.name)} <span class="score">チップ ${p.chips}枚</span>
+    ${p.bet > 0 ? `<span>ベット ${p.bet}枚</span>` : ''} ${badges}</div>`;
+}
+
+function renderRoom(view, roomId, token, isHost){
+  const me = view.you, opp = 1 - me;
+  const myTurn = view.turn === me;
+  const legal = Object.fromEntries(view.legalActions.map(a => [a.action, a]));
+  const raiseAction = legal.bet || legal.raise;
+  if (raiseAction) {
+    if (betAmount === null || betAmount < raiseAction.minAmount || betAmount > raiseAction.maxAmount) {
+      betAmount = raiseAction.minAmount;
+    }
+  } else betAmount = null;
+
+  const inviteUrl = `${location.origin}/?room=${roomId}`;
+  const stage = paceStage(view, roomId, token, isHost);
+  const shownBoard = stage === 0 ? view.board.slice(0, 4) : view.board;
+  const boardCards = Array.from({ length: 5 }, (_, i) =>
+    shownBoard[i]
+      ? cardHtml(shownBoard[i], { anim: animFor(view, roomId, 'board', i, shownBoard[i], i * 150, -42) })
+      : cardHtml(null, { slot: true })).join('');
+  const oppCards = view.players[opp].hand && stage === 2
+    ? view.players[opp].hand.map((c, i) =>
+        cardHtml(c, { anim: animFor(view, roomId, 'opp', i, c, i * 180, -30) })).join('')
+    : Array.from({ length: view.players[opp].handCount || 2 }, (_, i) =>
+        cardHtml(null, { anim: animFor(view, roomId, 'opp-back', i, null, i * 160, -44) })).join('');
+  const myCards = (view.players[me].hand || []).map((c, i) =>
+    cardHtml(c, { anim: animFor(view, roomId, 'my', i, c, 120 + i * 180, 46) })).join('');
+
+  let banner;
+  if (stage < 2) banner = stage === 0 ? 'オールイン対決！場のカードを開いています…' : 'オールイン対決！最後の1枚…';
+  else if (view.status === 'WAITING') banner = '相手の参加を待っています…招待URLを送ってください';
+  else if (view.status === 'GAME_END') banner = '対戦終了';
+  else if (view.status === 'HAND_END') banner = 'ハンド終了';
+  else banner = myTurn ? 'あなたの番です' : `${view.players[opp].name} の番です`;
+
+  let resultHtml = '';
+  if (stage === 2 && view.result && ['HAND_END', 'GAME_END'].includes(view.status)) {
+    const r = view.result;
+    const handNames = r.showdown && r.hands[0]
+      ? `<div>${esc(view.players[0].name)}: ${esc(r.hands[0].name)} ／ ${esc(view.players[1].name)}: ${esc(r.hands[1].name)}</div>` : '';
+    const winnerText = r.winners.length > 1
+      ? '引き分け（ポット分割）'
+      : `<span class="win-name">${esc(view.players[r.winners[0]].name)}</span> の勝ち`;
+    resultHtml = `<div class="card result"><div>第${r.hand}ハンド結果: ${winnerText}</div>${handNames}
+      ${r.gameWinner !== null && r.gameWinner !== undefined
+        ? `<div>${esc(view.players[r.gameWinner].name)} がチップ総取りで優勝！</div>` : ''}
+      <div class="row" style="justify-content:center;margin-top:8px">
+        <button id="next" ${view.nextReady[me] ? 'disabled' : ''}>
+          ${view.status === 'GAME_END' ? 'もう一度対戦する' : '次のハンドへ'}
+          ${view.nextReady[me] ? '（相手待ち）' : ''}</button>
+      </div></div>`;
+  }
+
+  const btn = (action, label, cls = '') =>
+    `<button data-action="${action}" class="${cls}" ${legal[action] ? '' : 'disabled'}>${label}</button>`;
+
+  $app.innerHTML = `
+    ${view.status === 'WAITING' ? `<div class="card">
+      <div>招待URL（相手に送ってください）</div>
+      <div class="urlbox">${esc(inviteUrl)}</div>
+      <div class="row" style="margin-top:8px"><button id="copy" class="sub">URLをコピー</button></div>
+    </div>` : ''}
+    <div class="table">
+      <div>${playerPlate(view, opp)}</div>
+      <div class="cards">${oppCards}</div>
+      <div class="pot-band">第${view.handNumber}ハンド${view.allInShowdown ? ' ／ オールイン対決' : ` ／ ブラインド ${view.blinds.sb}/${view.blinds.bb}`} ／ ポット <span class="pot">${stage < 2 && view.result ? view.result.payouts.reduce((a, b) => a + b, 0) : view.pot}枚</span>
+        ${view.currentBet > 0 ? `／ 現在のベット ${view.currentBet}枚` : ''}</div>
+      <div class="cards center">${boardCards}</div>
+      <div class="cards">${myCards}</div>
+      ${view.winRate ? `<div class="pot-band" style="font-size:.95rem">
+        自分の勝率 <span class="pot">${(view.winRate.equity * 100).toFixed(1)}%</span>
+        <span class="muted">（引き分け0.5換算${view.winRate.exact ? '・全列挙' : '・推定'}）</span>
+        ${view.outs ? `<div style="margin-top:4px">現在: ${esc(view.outs.currentName)} ／
+          アウツ ${view.outs.count}枚 / 残り${view.outs.remaining}枚
+          ${view.outs.count ? `<div class="cards center" style="min-height:0;margin:4px 0 0">
+            ${view.outs.cards.map(c => cardHtml(c, {small:true})).join('')}</div>` : ''}</div>` : ''}
+      </div>` : ''}
+      <div>${playerPlate(view, me)}</div>
+      <div class="turn-banner ${myTurn ? 'mine' : 'theirs'}">${esc(banner)}</div>
+    </div>
+    ${resultHtml}
+    <div class="action-bar">
+      ${raiseAction ? `<div class="amount-row" style="flex-wrap:wrap">
+        <span>金額プリセット</span>
+        ${(() => {
+          const bb = view.blinds.bb;
+          const potTotal = Math.round((view.currentBet + view.pot) / bb) * bb;
+          const presets = [
+            ['最小', raiseAction.minAmount],
+            ['ポット', Math.min(raiseAction.maxAmount, Math.max(raiseAction.minAmount, potTotal))],
+            ['オールイン', raiseAction.maxAmount],
+          ];
+          return presets.map(([label, amt]) =>
+            `<button class="sub preset" data-amt="${amt}" ${betAmount === amt ? 'disabled' : ''}>${label} ${amt}枚</button>`).join('');
+        })()}
+      </div>
+      <div class="amount-row">
+        <span>${raiseAction.action === 'bet' ? 'ベット額' : 'レイズ額（合計）'}</span>
+        <button id="amt-minus" class="sub" ${betAmount <= raiseAction.minAmount ? 'disabled' : ''}>−</button>
+        <span class="amount">${betAmount}枚</span>
+        <button id="amt-plus" class="sub" ${betAmount >= raiseAction.maxAmount ? 'disabled' : ''}>＋</button>
+        ${betAmount >= raiseAction.maxAmount ? '<span class="badge allin">オールイン</span>' : ''}
+      </div>` : ''}
+      <div class="actions">
+        ${btn('check', 'チェック')}
+        ${btn('bet', raiseAction && raiseAction.action === 'bet' ? `ベット ${betAmount}枚` : 'ベット')}
+        ${btn('call', legal.call ? `コール ${legal.call.amount}枚` : 'コール')}
+        ${btn('raise', raiseAction && raiseAction.action === 'raise' ? `レイズ ${betAmount}枚` : 'レイズ')}
+        ${btn('fold', 'フォールド', 'pass-btn')}
+      </div>
+    </div>
+    <div class="card"><strong>ログ</strong><div class="log" id="log">
+      ${view.history.slice(-30).map(h => `<div>${esc(h.message)}</div>`).join('')}
+    </div></div>
+    <div class="row"><a href="/" style="color:var(--muted)">トップへ戻る</a>
+      <span class="muted">ルーム ${esc(roomId)}</span></div>`;
+
+  seenRoomId = roomId;
+  const logEl = document.getElementById('log');
+  if (logEl) logEl.scrollTop = logEl.scrollHeight;
+
+  const copyBtn = document.getElementById('copy');
+  if (copyBtn) copyBtn.onclick = async () => {
+    try { await navigator.clipboard.writeText(inviteUrl); copyBtn.textContent = 'コピーしました'; }
+    catch { copyBtn.textContent = 'コピー失敗（長押しで選択してください）'; }
+  };
+  const nextBtn = document.getElementById('next');
+  if (nextBtn) nextBtn.onclick = async () => {
+    nextBtn.disabled = true;
+    try {
+      const v = await api('POST', `/rooms/${roomId}/next`, { p: token });
+      renderRoom(v, roomId, token, isHost);
+    } catch (e) { alert(e.message); }
+  };
+  $app.querySelectorAll('.preset').forEach(b => {
+    b.onclick = () => { betAmount = Number(b.dataset.amt); renderRoom(view, roomId, token, isHost); };
+  });
+  const minus = document.getElementById('amt-minus');
+  const plus = document.getElementById('amt-plus');
+  if (minus) minus.onclick = () => { betAmount = Math.max(raiseAction.minAmount, betAmount - view.blinds.bb); renderRoom(view, roomId, token, isHost); };
+  if (plus) plus.onclick = () => { betAmount = Math.min(raiseAction.maxAmount, betAmount + view.blinds.bb); renderRoom(view, roomId, token, isHost); };
+
+  $app.querySelectorAll('[data-action]').forEach(b => {
+    b.onclick = async () => {
+      const action = b.dataset.action;
+      $app.querySelectorAll('[data-action]').forEach(x => x.disabled = true);
+      try {
+        const v = await api('POST', `/rooms/${roomId}/action`,
+          { p: token, action, amount: (action === 'bet' || action === 'raise') ? betAmount : undefined });
+        betAmount = null;
+        renderRoom(v, roomId, token, isHost);
+      } catch (e) { alert(e.message); pollOnce(roomId, token, isHost); }
+    };
+  });
+}
+
+let lastVersion = -1;
+async function pollOnce(roomId, token, isHost){
+  try {
+    const view = await api('GET', `/rooms/${roomId}?p=${encodeURIComponent(token)}`);
+    if (view.version !== lastVersion) {
+      lastVersion = view.version;
+      renderRoom(view, roomId, token, isHost);
+    }
+  } catch (e) {
+    clearInterval(pollTimer);
+    $app.innerHTML = `<div class="card err">${esc(e.message)}</div>
+      <div class="row"><a href="/" style="color:var(--muted)">トップへ戻る</a></div>`;
+  }
+}
+
+function startRoom(roomId, token, isHost){
+  lastVersion = -1;
+  pollOnce(roomId, token, isHost);
+  clearInterval(pollTimer);
+  pollTimer = setInterval(() => pollOnce(roomId, token, isHost), 1500);
+}
+
+const params = new URLSearchParams(location.search);
+const roomId = params.get('room');
+const token = params.get('p');
+if (roomId && token) startRoom(roomId, token, params.get('host') === '1');
+else if (roomId) renderJoin(roomId);
+else renderHome();
+</script>
+</body>
+</html>

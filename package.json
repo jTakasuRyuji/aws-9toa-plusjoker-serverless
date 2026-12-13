@@ -1,0 +1,1 @@
+{"description":"ローカード捨てちゃったポーカー（9〜A＋ジョーカーの25枚ヘッズアップ）サーバレスアプリ","name":"aws-9toa-plusjoker-serverless","private":true,"scripts":{"local":"node scripts/local-server.js","test":"node --test tests/*.test.js"},"version":"0.1.0"}

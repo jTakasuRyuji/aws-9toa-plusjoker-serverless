@@ -1,0 +1,5 @@
+node_modules/
+.aws-sam/
+samconfig.toml
+frontend/config.js
+*.muse-github-snapshot-sync.json
