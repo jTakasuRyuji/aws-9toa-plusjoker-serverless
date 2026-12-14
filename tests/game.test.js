@@ -774,3 +774,19 @@ test('フロント: ショーダウンで負けた側のカードを暗くし勝
   // prefers-reduced-motion時は遷移なし
   assert.ok(html.includes('@media (prefers-reduced-motion: reduce) { .pcard { transition:none; } }'));
 });
+
+test('フロント: 試合終了時はもう一度対戦（青）とトップへ戻る（白）を横並び', () => {
+  const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'frontend', 'index.html'), 'utf8');
+  // 横並びレイアウト（スマホ縦でも均等幅）
+  assert.ok(html.includes('.result-actions { display:flex; gap:10px;'));
+  assert.ok(html.includes('.result-actions > * { flex:1 1 0; min-width:0; }'));
+  // もう一度対戦する: 青ベースの主ボタン
+  assert.ok(html.includes('button.btn-rematch { background:linear-gradient(180deg,#3b82f6,#1d4ed8); color:#fff;'));
+  // トップへ戻る: 白ベースの副ボタン（白背景＋濃色文字＋枠線）
+  assert.ok(html.includes('a.btn-top {'));
+  assert.ok(html.includes('background:linear-gradient(180deg,#ffffff,#e2e8f0); color:#0f172a;'));
+  // GAME_END時のみ並べ、連戦ロジック（nextReady・/next）はそのまま
+  assert.ok(html.includes("view.status === 'GAME_END' ? `<div class=\"result-actions\">"));
+  assert.ok(html.includes('<button id="next" class="btn-rematch"'));
+  assert.ok(html.includes('<a class="btn-top" href="/">トップへ戻る</a>'));
+});

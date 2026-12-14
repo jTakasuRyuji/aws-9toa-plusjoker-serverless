@@ -28,6 +28,16 @@
   button.sub { background:linear-gradient(180deg,#e2e8f0,#cbd5e1); }
   button.danger { background:linear-gradient(180deg,#f43f3f,var(--danger)); color:#fff; }
   button.pass-btn { background:linear-gradient(180deg,#5b7a99,#3d5875); color:#fff; }
+  .result-actions { display:flex; gap:10px; margin-top:10px; }
+  .result-actions > * { flex:1 1 0; min-width:0; }
+  button.btn-rematch { background:linear-gradient(180deg,#3b82f6,#1d4ed8); color:#fff;
+    border-color:rgba(30,58,138,.8); }
+  button.btn-rematch:disabled { background:linear-gradient(180deg,#60a5fa,#2563eb); color:#dbeafe; }
+  a.btn-top { display:flex; align-items:center; justify-content:center; box-sizing:border-box;
+    min-height:48px; padding:10px 14px; border:2px solid #94a3b8; border-radius:10px;
+    background:linear-gradient(180deg,#ffffff,#e2e8f0); color:#0f172a; font-weight:800;
+    text-decoration:none; text-align:center; box-shadow:0 4px 0 rgba(0,0,0,.45); }
+  a.btn-top:active { transform:translateY(2px); box-shadow:0 2px 0 rgba(0,0,0,.45); }
   input[type=text], select { font-size:1rem; padding:11px; border-radius:8px; border:1px solid #a8a29e; width:100%; margin:6px 0; }
   .row { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
   .muted { color:var(--muted); font-size:.9rem; }
@@ -740,11 +750,14 @@ function renderRoom(view, roomId, token, isHost){
     resultHtml = `<div class="card result"><div>第${r.hand}ハンド結果: ${winnerText}</div>${handNames}
       ${r.gameWinner !== null && r.gameWinner !== undefined
         ? `<div>${esc(view.players[r.gameWinner].name)} がチップ総取りで優勝！</div>` : ''}
-      <div class="row" style="justify-content:center;margin-top:8px">
+      ${view.status === 'GAME_END' ? `<div class="result-actions">
+        <button id="next" class="btn-rematch" ${view.nextReady[me] ? 'disabled' : ''}>
+          もう一度対戦する${view.nextReady[me] ? '（相手待ち）' : ''}</button>
+        <a class="btn-top" href="/">トップへ戻る</a>
+      </div>` : `<div class="row" style="justify-content:center;margin-top:8px">
         <button id="next" ${view.nextReady[me] ? 'disabled' : ''}>
-          ${view.status === 'GAME_END' ? 'もう一度対戦する' : '次のハンドへ'}
-          ${view.nextReady[me] ? '（相手待ち）' : ''}</button>
-      </div></div>`;
+          次のハンドへ${view.nextReady[me] ? '（相手待ち）' : ''}</button>
+      </div>`}</div>`;
   }
 
   const potShown = stage < 2 && view.result
