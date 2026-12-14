@@ -119,6 +119,8 @@
   .result { text-align:center; font-size:1.05rem; font-weight:800; line-height:1.7; }
   .result .win-name { color:var(--accent); }
   .rules { line-height:1.65; font-size:.92rem; }
+  .no-flop { margin:8px 0; padding:10px 12px; border:2px solid var(--accent); border-radius:10px;
+    background:rgba(255,210,62,.14); font-weight:800; line-height:1.6; }
   .rules table { border-collapse:collapse; margin:6px 0; }
   .rules th, .rules td { border:1px solid rgba(255,255,255,.25); padding:3px 10px; text-align:left; }
   .deck-choice { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:8px 0; }
@@ -304,12 +306,13 @@ function rulesHtml(joker){
   const ranking = HAND_RATES[joker].map(([n]) => n).join(' ＞ ');
   return `<div class="card rules">
   <strong>ルール（${joker ? '25枚・ジョーカーあり' : '24枚・ジョーカーなし'}）</strong>
+  <div class="no-flop">⚠ フロップはありません。進行は プリフロップ（場0枚）→ ターン（場4枚いっきに公開）→ リバー（場5枚） の3ラウンドだけです。場が3枚開くフロップは存在しません。</div>
   <ul>
     <li>カードは9〜A${joker ? '＋ジョーカー' : ''}の${joker ? 25 : 24}枚だけ（ローカードは捨てちゃった）。
       ${joker ? 'ジョーカーは任意のカードとして使えるワイルドカード（重複置換可）。' : 'ジョーカーはありません。'}
       スタック50枚（25BB）、ブラインド1/2スタートで2ハンドごとに上昇（1/2→2/4→3/6→5/10→8/16→13/26）。短期決戦です。</li>
     <li>ボタン=SB。場が出る前のアクションはSBから、場が出た後はBBから。ベット/レイズの最小額はBB単位。</li>
-    <li>手札2枚 → アクション → 場が4枚いっきに開く → アクション → 場が1枚追加 → アクション → ショーダウン。</li>
+    <li>手札2枚 → プリフロップ（場0枚）→ <strong>ターンで場が4枚いっきに開く（フロップなし）</strong> → アクション → リバーで場が1枚追加（計5枚）→ アクション → ショーダウン。</li>
     <li>役の序列は出現率順に組み直した独自仕様（両モード共通${joker ? '' : '。ファイブカードは成立しません'}）:
       <strong>${ranking}</strong> ＞ ワンペア ＞ ハイカード。
       ストレートは最弱の完成役でツーペアより弱く、フラッシュはストレートフラッシュやフォーカードより強い。
