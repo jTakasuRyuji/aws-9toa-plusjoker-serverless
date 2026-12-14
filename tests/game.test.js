@@ -756,3 +756,21 @@ test('回帰: ルーム状態にundefinedが含まれない（DynamoDB保存500�
     require('path').join(__dirname, '..', 'backend', 'app.js'), 'utf8');
   assert.ok(appSrc.includes('removeUndefinedValues: true'));
 });
+
+test('フロント: ショーダウンで負けた側のカードを暗くし勝者の役構成を際立たせる', () => {
+  const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'frontend', 'index.html'), 'utf8');
+  // 減光CSS（グレースケール＋明度低下）と勝者カードの強調
+  assert.ok(html.includes('.pcard.dim { filter:grayscale(.85) brightness(.5);'));
+  assert.ok(html.includes('.pcard.win { outline:3px solid var(--accent);'));
+  assert.ok(html.includes("opts.dim ? 'dim' : ''"));
+  // 判定ヘルパー: best5基準、スプリット時は暗くしない、フォールド決着は対象外
+  assert.ok(html.includes('function showdownCardFx'));
+  assert.ok(html.includes('!r.showdown'));
+  assert.ok(html.includes('const split = r.winners.length > 1;'));
+  assert.ok(html.includes('if (split) return { win: best5[playerIdx].has(c) };'));
+  assert.ok(html.includes('sdFx.hand(opp, c)') && html.includes('sdFx.hand(me, c)') && html.includes('sdFx.board(shownBoard[i])'));
+  // 役名表示も勝者は金色・敗者はmuted
+  assert.ok(html.includes('class="lose-name"'));
+  // prefers-reduced-motion時は遷移なし
+  assert.ok(html.includes('@media (prefers-reduced-motion: reduce) { .pcard { transition:none; } }'));
+});

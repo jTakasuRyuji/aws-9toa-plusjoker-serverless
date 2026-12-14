@@ -96,7 +96,13 @@
   .pcard.small .corner { font-size:.74rem; top:2px; left:3px; }
   .pcard.small .corner small { font-size:.62rem; }
   .pcard.small .corner.br { display:none; }
-  .pcard.win { outline:3px solid var(--accent); outline-offset:1px; }
+  .pcard.win { outline:3px solid var(--accent); outline-offset:1px;
+    box-shadow:0 0 14px rgba(245,179,1,.75), 0 3px 0 rgba(0,0,0,.45); }
+  /* ショーダウン: 負けた側・役を構成しないカードは暗く、勝者の役構成カードを際立たせる */
+  .pcard { transition:filter .45s ease, opacity .45s ease; }
+  .pcard.dim { filter:grayscale(.85) brightness(.5); opacity:.72; }
+  @media (prefers-reduced-motion: reduce) { .pcard { transition:none; } }
+  .result .lose-name { color:var(--muted); font-weight:600; }
   .pot-band { margin:8px -4px; padding:8px 12px; text-align:center; font-weight:800; font-size:1.05rem;
     background:linear-gradient(180deg,rgba(7,27,51,.94),rgba(7,27,51,.86));
     border-top:2px solid rgba(245,179,1,.65); border-bottom:2px solid rgba(245,179,1,.65); border-radius:10px; }
@@ -334,7 +340,7 @@ async function api(method, path, body){
 }
 
 function cardFaceHtml(card, opts = {}){
-  const cls = `${opts.win ? 'win' : ''} ${opts.small ? 'small' : ''} ${opts.faceClass || ''}`;
+  const cls = `${opts.win ? 'win' : ''} ${opts.dim ? 'dim' : ''} ${opts.small ? 'small' : ''} ${opts.faceClass || ''}`;
   if (card === 'JOKER') {
     return `<div class="pcard joker ${cls}" title="ジョーカー（ワイルドカード）">
       <div class="corner">Jo<small>★</small></div>
@@ -641,6 +647,35 @@ function renderWaiting(view, roomId, token, isHost){
   };
 }
 
+// ショーダウン時のカード強調/減光の判定。
+// 勝者が1人のとき: 勝者の役構成カード(best5)だけ光らせ、
+// 負けた側の手札と役を構成しないカードは暗くする。
+// スプリット時は両者とも暗くせず、両者の役構成カードを光らせる。
+// フォールド決着（showdownでない）は対象外。
+function showdownCardFx(view, stage){
+  const r = view.result;
+  if (stage !== 2 || !r || !r.showdown || !r.hands[0] || !r.hands[1]
+      || !['HAND_END', 'GAME_END'].includes(view.status)) return null;
+  const best5 = r.hands.map(h => new Set(h.best5 || []));
+  const split = r.winners.length > 1;
+  const winner = split ? null : r.winners[0];
+  return {
+    // playerIdx の手札カード c の表示。勝者の役構成のみ win、それ以外は
+    // （スプリット時を除き）dim。負けた側は役構成でも暗くする。
+    hand(playerIdx, c){
+      if (split) return { win: best5[playerIdx].has(c) };
+      if (playerIdx === winner) return best5[winner].has(c) ? { win: true } : { dim: true };
+      return { dim: true };
+    },
+    // 場札: 勝者（スプリット時は両者）の役構成なら win、そうでなければ
+    // スプリット時を除き dim。
+    board(c){
+      if (split) return { win: best5[0].has(c) || best5[1].has(c) };
+      return best5[winner].has(c) ? { win: true } : { dim: true };
+    },
+  };
+}
+
 function renderRoom(view, roomId, token, isHost){
   currentView = view;
   currentRoom = { roomId, token, isHost };
@@ -669,18 +704,22 @@ function renderRoom(view, roomId, token, isHost){
   if (!raiseAction) raiseMenu.open = false;
 
   const stage = paceStage(view, roomId, token, isHost);
+  const sdFx = showdownCardFx(view, stage);
   const shownBoard = stage === 0 ? view.board.slice(0, 4) : view.board;
   const boardCards = Array.from({ length: 5 }, (_, i) =>
     shownBoard[i]
-      ? cardHtml(shownBoard[i], { anim: animFor(view, roomId, 'board', i, shownBoard[i], i * 150, -42) })
+      ? cardHtml(shownBoard[i], { ...(sdFx ? sdFx.board(shownBoard[i]) : {}),
+          anim: animFor(view, roomId, 'board', i, shownBoard[i], i * 150, -42) })
       : cardHtml(null, { slot: true })).join('');
   const oppCards = view.players[opp].hand && stage === 2
     ? view.players[opp].hand.map((c, i) =>
-        cardHtml(c, { anim: animFor(view, roomId, 'opp', i, c, i * 180, -30) })).join('')
+        cardHtml(c, { ...(sdFx ? sdFx.hand(opp, c) : {}),
+          anim: animFor(view, roomId, 'opp', i, c, i * 180, -30) })).join('')
     : Array.from({ length: view.players[opp].handCount || 2 }, (_, i) =>
         cardHtml(null, { anim: animFor(view, roomId, 'opp-back', i, null, i * 160, -44) })).join('');
   const myCards = (view.players[me].hand || []).map((c, i) =>
-    cardHtml(c, { anim: animFor(view, roomId, 'my', i, c, 120 + i * 180, 46) })).join('');
+    cardHtml(c, { ...(sdFx ? sdFx.hand(me, c) : {}),
+      anim: animFor(view, roomId, 'my', i, c, 120 + i * 180, 46) })).join('');
 
   let banner;
   if (stage < 2) banner = stage === 0 ? 'オールイン対決！場のカードを開いています…' : 'オールイン対決！最後の1枚…';
@@ -692,7 +731,9 @@ function renderRoom(view, roomId, token, isHost){
   if (stage === 2 && view.result && ['HAND_END', 'GAME_END'].includes(view.status)) {
     const r = view.result;
     const handNames = r.showdown && r.hands[0]
-      ? `<div>${esc(view.players[0].name)}: ${esc(r.hands[0].name)} ／ ${esc(view.players[1].name)}: ${esc(r.hands[1].name)}</div>` : '';
+      ? `<div>${[0, 1].map(i => r.winners.includes(i)
+          ? `<span class="win-name">${esc(view.players[i].name)}: ${esc(r.hands[i].name)}</span>`
+          : `<span class="lose-name">${esc(view.players[i].name)}: ${esc(r.hands[i].name)}</span>`).join(' ／ ')}</div>` : '';
     const winnerText = r.winners.length > 1
       ? '引き分け（ポット分割）'
       : `<span class="win-name">${esc(view.players[r.winners[0]].name)}</span> の勝ち`;
