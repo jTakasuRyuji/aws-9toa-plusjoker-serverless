@@ -101,6 +101,25 @@
     background:linear-gradient(180deg,rgba(7,27,51,.94),rgba(7,27,51,.86));
     border-top:2px solid rgba(245,179,1,.65); border-bottom:2px solid rgba(245,179,1,.65); border-radius:10px; }
   .pot-band .pot { color:var(--accent); }
+  /* チップスタック（CSS描画。額面ごとに色分けし、額に応じて高さが変わる） */
+  .chip-stack { display:inline-flex; align-items:flex-end; gap:2px; vertical-align:middle; margin:0 3px; }
+  .chip-col { display:inline-flex; flex-direction:column; justify-content:flex-end; }
+  .chip { width:22px; height:22px; border-radius:50%; flex:0 0 auto;
+    border:3px dashed rgba(255,255,255,.9);
+    box-shadow:inset 0 0 0 3px rgba(0,0,0,.16), 0 1px 2px rgba(0,0,0,.55); }
+  .chip-col .chip + .chip { margin-top:-15px; }
+  .chip-1 { background:radial-gradient(circle at 35% 30%,#ffffff,#cbd5e1); border-color:#64748b; }
+  .chip-5 { background:radial-gradient(circle at 35% 30%,#f87171,#b91c1c); }
+  .chip-10 { background:radial-gradient(circle at 35% 30%,#60a5fa,#1d4ed8); }
+  .chip-25 { background:radial-gradient(circle at 35% 30%,#4ade80,#15803d); }
+  .chip-stack.small .chip { width:18px; height:18px; border-width:2px; }
+  .chip-stack.small .chip-col .chip + .chip { margin-top:-12px; }
+  /* 飛ぶチップ演出レイヤー */
+  #chip-layer { position:fixed; inset:0; pointer-events:none; z-index:50; overflow:hidden; }
+  .fly-chip { position:absolute; width:24px; height:24px; border-radius:50%;
+    border:3px dashed rgba(255,255,255,.9);
+    box-shadow:inset 0 0 0 3px rgba(0,0,0,.16), 0 3px 6px rgba(0,0,0,.55); will-change:transform,opacity; }
+  @media (prefers-reduced-motion: reduce) { .fly-chip { display:none; } }
   .turn-banner { margin:8px 0 0; text-align:center; font-size:1.05rem; font-weight:800; padding:8px; border-radius:9px; }
   .turn-banner.mine { background:linear-gradient(180deg,#ffd23e,var(--accent)); color:#1c1917; animation:turnPulse 1.4s ease-in-out infinite; }
   .turn-banner.theirs { background:rgba(15,23,42,.75); color:var(--muted); }
@@ -146,6 +165,7 @@
 <div class="wrap">
   <h1>ローカード捨てちゃったポーカー<small>9〜Aだけの24枚／ジョーカー入り25枚。招待URLを開けばすぐヘッズアップ。</small></h1>
   <div id="app"></div>
+  <div id="chip-layer" aria-hidden="true"></div>
   <div class="footer-bar">
     <span id="app-version"></span>
     <span>
@@ -168,7 +188,7 @@ function fmtAmt(view, amount){
 }
 function renderFooter(){
   document.getElementById('app-version').textContent = `v${APP_VERSION}`;
-  document.getElementById('toggle-sound').textContent = soundOn ? '手番の音: ON' : '手番の音: OFF';
+  document.getElementById('toggle-sound').textContent = soundOn ? '音: ON' : '音: OFF';
   document.getElementById('toggle-notation').textContent = bbNotation ? '金額表記: BB' : '金額表記: 枚数';
 }
 document.getElementById('toggle-sound').onclick = () => {
@@ -202,6 +222,71 @@ function beep(){
   osc.connect(gain).connect(audioCtx.destination);
   osc.start();
   osc.stop(audioCtx.currentTime + 0.2);
+}
+// チップ音・カード音: 音源ファイルなしでWebAudio自前生成。ミュート設定（soundOn）に連動
+let noiseBuffer = null;
+function getNoiseBuffer(){
+  if (!noiseBuffer) {
+    noiseBuffer = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.5, audioCtx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  }
+  return noiseBuffer;
+}
+function soundReady(){ return soundOn && audioCtx && audioCtx.state === 'running'; }
+// チップ同士がぶつかる「カチッ」: 短いノイズバースト＋高域の共鳴
+function chipClickAt(time, vol){
+  const src = audioCtx.createBufferSource();
+  src.buffer = getNoiseBuffer();
+  const bp = audioCtx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = 2600 + Math.random() * 2800;
+  bp.Q.value = 7;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(vol, time);
+  g.gain.exponentialRampToValueAtTime(0.001, time + 0.045);
+  src.connect(bp).connect(g).connect(audioCtx.destination);
+  src.start(time, Math.random() * 0.3);
+  src.stop(time + 0.06);
+  const osc = audioCtx.createOscillator();
+  const og = audioCtx.createGain();
+  osc.frequency.value = 4200 + Math.random() * 2200;
+  og.gain.setValueAtTime(vol * 0.35, time);
+  og.gain.exponentialRampToValueAtTime(0.001, time + 0.05);
+  osc.connect(og).connect(audioCtx.destination);
+  osc.start(time);
+  osc.stop(time + 0.06);
+}
+// 「ジャラッ」: クリックを複数重ねる。countが多いほど盛大に
+function chipSound(count, spreadSec = 0.18, vol = 0.16){
+  if (!soundReady()) return;
+  const t0 = audioCtx.currentTime + 0.01;
+  for (let i = 0; i < count; i++) {
+    chipClickAt(t0 + (spreadSec * i) / Math.max(1, count) + Math.random() * 0.03,
+      vol * (0.7 + Math.random() * 0.6));
+  }
+}
+function potWinSound(){
+  chipSound(16, 0.55, 0.18);
+  setTimeout(() => chipSound(12, 0.45, 0.15), 320);
+}
+// カードを配る・めくる軽い音: 低域寄りのノイズスウィッシュ
+function cardSound(){
+  if (!soundReady()) return;
+  const t0 = audioCtx.currentTime + 0.01;
+  const src = audioCtx.createBufferSource();
+  src.buffer = getNoiseBuffer();
+  const lp = audioCtx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(2400, t0);
+  lp.frequency.exponentialRampToValueAtTime(700, t0 + 0.13);
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(0.07, t0 + 0.03);
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.15);
+  src.connect(lp).connect(g).connect(audioCtx.destination);
+  src.start(t0, Math.random() * 0.3);
+  src.stop(t0 + 0.18);
 }
 let notifiedTurnKey = null;
 function maybeNotifyTurn(view){
@@ -292,6 +377,101 @@ function animFor(view, roomId, zone, index, card, delay, dy){
   seenCards.add(key);
   if (!isNew || seenRoomId !== roomId) return null; // 初回描画は演出なしで登録のみ
   return { delay, dy, dx: zone === 'board' ? 0 : (index === 0 ? -18 : 18), rot: index % 2 ? 6 : -7 };
+}
+
+// チップスタック表示: 額面（25緑/10青/5赤/1白）に分解して重ねる
+const CHIP_DENOMS = [25, 10, 5, 1];
+function chipStackHtml(amount, small = false){
+  if (!amount || amount <= 0) return '';
+  let rest = amount;
+  const cols = [];
+  for (const d of CHIP_DENOMS) {
+    const n = Math.floor(rest / d);
+    rest -= n * d;
+    if (n > 0) cols.push(`<span class="chip-col">${`<span class="chip chip-${d}"></span>`.repeat(n)}</span>`);
+  }
+  return `<span class="chip-stack${small ? ' small' : ''}" aria-hidden="true">${cols.join('')}</span>`;
+}
+
+// チップが飛ぶアニメーション（WAAPI）。prefers-reduced-motion時は無効
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+function flyChips(fromAnchor, toAnchor, count){
+  if (reducedMotion.matches) return;
+  const fromEl = document.querySelector(`[data-anchor="${fromAnchor}"]`);
+  const toEl = document.querySelector(`[data-anchor="${toAnchor}"]`);
+  const layer = document.getElementById('chip-layer');
+  if (!fromEl || !toEl || !layer) return;
+  const fr = fromEl.getBoundingClientRect();
+  const tr = toEl.getBoundingClientRect();
+  const fx = fr.left + fr.width / 2, fy = fr.top + fr.height / 2;
+  const tx = tr.left + tr.width / 2, ty = tr.top + tr.height / 2;
+  const colors = [5, 10, 1, 25];
+  for (let i = 0; i < count; i++) {
+    const el = document.createElement('div');
+    el.className = `fly-chip chip-${colors[i % colors.length]}`;
+    const jx = (Math.random() - 0.5) * 36, jy = (Math.random() - 0.5) * 14;
+    el.style.left = `${fx - 12 + jx}px`;
+    el.style.top = `${fy - 12 + jy}px`;
+    layer.appendChild(el);
+    const dx = tx - fx - jx + (Math.random() - 0.5) * 30;
+    const dy = ty - fy - jy + (Math.random() - 0.5) * 12;
+    const anim = el.animate([
+      { transform: 'translate(0,0) rotate(0deg)', opacity: 1 },
+      { transform: `translate(${dx * 0.55}px, ${dy * 0.55 - 34}px) rotate(${140 + Math.random() * 120}deg)`, opacity: 1, offset: 0.6 },
+      { transform: `translate(${dx}px, ${dy}px) rotate(${300 + Math.random() * 160}deg)`, opacity: 0.9 },
+    ], { duration: 520 + Math.random() * 220, delay: i * 45, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' });
+    anim.onfinish = () => el.remove();
+    setTimeout(() => el.remove(), 1600); // 念のための掃除
+  }
+}
+
+// 演出の差分検知: ポーリング再描画やメニュー開閉で音・アニメーションを繰り返さない
+let prevFx = null;
+function fxSnapshot(view, roomId, stage, shownBoardLen){
+  return {
+    roomId, hand: view.handNumber, status: view.status,
+    bets: view.players.map(p => p.bet), pot: view.pot,
+    boardShown: shownBoardLen,
+    resultKey: stage === 2 && view.result
+      ? `${view.result.hand}:${view.result.winners.join(',')}:${view.result.payouts.join(',')}` : null,
+  };
+}
+function collectFx(view, roomId, stage, shownBoardLen){
+  const cur = fxSnapshot(view, roomId, stage, shownBoardLen);
+  const prev = prevFx;
+  prevFx = cur;
+  if (!prev || prev.roomId !== roomId) return []; // 初回描画は演出なし
+  const fx = [];
+  const anchorOf = (idx) => idx === view.you ? 'me' : 'opp';
+  if (cur.hand !== prev.hand || (prev.status === 'WAITING' && cur.status !== 'WAITING')) {
+    // 新しいハンド: 配牌音＋ブラインドのチップ
+    fx.push(() => { cardSound(); setTimeout(cardSound, 140); });
+    view.players.forEach((p, idx) => {
+      if (p.bet > 0) fx.push(() => flyChips(anchorOf(idx), 'pot', Math.min(2 + p.bet, 6)));
+    });
+    fx.push(() => chipSound(5, 0.16));
+  } else {
+    view.players.forEach((p, idx) => {
+      const added = p.bet - (prev.bets[idx] || 0);
+      if (added > 0) {
+        fx.push(() => {
+          chipSound(Math.min(4 + added, 11), 0.2);
+          flyChips(anchorOf(idx), 'pot', Math.min(3 + added, 8));
+        });
+      }
+    });
+    if (cur.boardShown > prev.boardShown) {
+      fx.push(() => { cardSound(); setTimeout(cardSound, 160); });
+    }
+  }
+  if (cur.resultKey && cur.resultKey !== prev.resultKey) {
+    const winners = view.result.winners;
+    fx.push(() => setTimeout(() => {
+      potWinSound();
+      winners.forEach(w => flyChips('pot', anchorOf(w), 9));
+    }, 420));
+  }
+  return fx;
 }
 
 // 役の出現率: 7枚から最強の5枚を選んだ最終カテゴリの割合（全列挙で実測）
@@ -408,7 +588,7 @@ async function renderJoin(roomId, error){
   };
 }
 
-function playerPlate(view, idx){
+function playerPlate(view, idx, anchor){
   const p = view.players[idx];
   const badges = [
     view.dealerIdx === idx ? '<span class="badge">ボタン/SB</span>' : '<span class="badge">BB</span>',
@@ -416,12 +596,13 @@ function playerPlate(view, idx){
     p.folded ? '<span class="badge folded">フォールド</span>' : '',
     view.turn === idx ? '<span class="badge" style="background:#b45309">手番</span>' : '',
   ].join(' ');
-  return `<div class="nameplate">${esc(p.name)} <span class="score">チップ ${p.chips}枚</span>
-    ${p.bet > 0 ? `<span>ベット ${fmtAmt(view, p.bet)}</span>` : ''} ${badges}</div>`;
+  return `<div class="nameplate" data-anchor="${anchor}">${esc(p.name)} <span class="score">チップ ${p.chips}枚</span>
+    ${p.bet > 0 ? `<span>ベット ${chipStackHtml(p.bet, true)}${fmtAmt(view, p.bet)}</span>` : ''} ${badges}</div>`;
 }
 
 // ルール同意形成ページ（WAITING）。雀荘サーバレスの同意画面方式を踏襲。
 function renderWaiting(view, roomId, token, isHost){
+  prevFx = fxSnapshot(view, roomId, 2, 0); // 同意→開始の遷移で配牌・ブラインド演出を出すため
   const me = view.you, opp = 1 - me;
   const inviteUrl = `${location.origin}/?room=${roomId}`;
   const waitingText = view.waitingFor === 'opponent_join'
@@ -525,14 +706,18 @@ function renderRoom(view, roomId, token, isHost){
       </div></div>`;
   }
 
+  const potShown = stage < 2 && view.result
+    ? view.result.payouts.reduce((a, b) => a + b, 0) : view.pot;
+  const pendingFx = collectFx(view, roomId, stage, shownBoard.length);
+
   const btn = (action, label, cls = '') =>
     `<button data-action="${action}" class="${cls}" ${legal[action] ? '' : 'disabled'}>${label}</button>`;
 
   $app.innerHTML = `
     <div class="table">
-      <div>${playerPlate(view, opp)}</div>
+      <div>${playerPlate(view, opp, 'opp')}</div>
       <div class="cards">${oppCards}</div>
-      <div class="pot-band">${view.joker ? '25枚・ジョーカーあり' : '24枚・ジョーカーなし'} ／ 第${view.handNumber}ハンド${view.allInShowdown ? ' ／ オールイン対決' : ` ／ ブラインド ${view.blinds.sb}/${view.blinds.bb}`} ／ ポット <span class="pot">${fmtAmt(view, stage < 2 && view.result ? view.result.payouts.reduce((a, b) => a + b, 0) : view.pot)}</span>
+      <div class="pot-band" data-anchor="pot">${view.joker ? '25枚・ジョーカーあり' : '24枚・ジョーカーなし'} ／ 第${view.handNumber}ハンド${view.allInShowdown ? ' ／ オールイン対決' : ` ／ ブラインド ${view.blinds.sb}/${view.blinds.bb}`} ／ ポット ${chipStackHtml(potShown)}<span class="pot">${fmtAmt(view, potShown)}</span>
         ${view.currentBet > 0 ? `／ 現在のベット ${fmtAmt(view, view.currentBet)}` : ''}</div>
       <div class="cards center">${boardCards}</div>
       <div class="cards">${myCards}</div>
@@ -544,7 +729,7 @@ function renderRoom(view, roomId, token, isHost){
           ${view.outs.count ? `<div class="cards center" style="min-height:0;margin:4px 0 0">
             ${view.outs.cards.map(c => cardHtml(c, {small:true})).join('')}</div>` : ''}</div>` : ''}
       </div>` : ''}
-      <div>${playerPlate(view, me)}</div>
+      <div>${playerPlate(view, me, 'me')}</div>
       <div class="turn-banner ${myTurn ? 'mine' : 'theirs'}">${esc(banner)}</div>
     </div>
     ${resultHtml}
@@ -573,6 +758,7 @@ function renderRoom(view, roomId, token, isHost){
       <span class="muted">ルーム ${esc(roomId)}</span></div>`;
 
   seenRoomId = roomId;
+  pendingFx.forEach(fn => { try { fn(); } catch (e) { /* 演出失敗で対戦を止めない */ } });
   const logEl = document.getElementById('log');
   if (logEl) logEl.scrollTop = logEl.scrollHeight;
 

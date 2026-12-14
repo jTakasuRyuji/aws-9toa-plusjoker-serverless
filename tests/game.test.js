@@ -701,6 +701,26 @@ test('バージョン表示・手番通知・BB表記・PWA（Issue #7/#9/#10/#5
   assert.ok(html.includes("serviceWorker.register('/sw.js')"));
 });
 
+test('フロント: チップ音・チップスタック・飛ぶチップ演出（差分発火・reduced-motion）', () => {
+  const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'frontend', 'index.html'), 'utf8');
+  // WebAudio自前生成のチップ音・カード音、ミュート設定（soundOn）連動
+  assert.ok(html.includes('function chipSound'));
+  assert.ok(html.includes('function potWinSound'));
+  assert.ok(html.includes('function cardSound'));
+  assert.ok(html.includes('function soundReady(){ return soundOn'));
+  // チップスタック表示（額面色分け）と飛ぶチップ
+  assert.ok(html.includes('function chipStackHtml'));
+  assert.ok(html.includes('chip-25') && html.includes('chip-10') && html.includes('chip-5') && html.includes('chip-1'));
+  assert.ok(html.includes('function flyChips'));
+  assert.ok(html.includes('data-anchor="pot"'));
+  // 状態差分でのみ発火（ポーリング再描画で繰り返さない）
+  assert.ok(html.includes('function collectFx'));
+  assert.ok(html.includes('prevFx'));
+  // prefers-reduced-motion対応
+  assert.ok(html.includes("matchMedia('(prefers-reduced-motion: reduce)')"));
+  assert.ok(html.includes('@media (prefers-reduced-motion: reduce) { .fly-chip { display:none; } }'));
+});
+
 test('回帰: ルーム状態にundefinedが含まれない（DynamoDB保存500対策）', () => {
   // 2026-12-14本番バグ: CPU先手でフォールド/コールすると履歴ログの
   // amount: undefined がDynamoDB marshallで弾かれ、agreeが500になった
