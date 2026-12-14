@@ -41,7 +41,11 @@ function createMemoryStore() {
 function createDynamoStore() {
   const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
   const { DynamoDBDocumentClient, GetCommand, PutCommand } = require('@aws-sdk/lib-dynamodb');
-  const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+  // removeUndefinedValues: undefined を含む状態でも保存で落ちないようにする
+  // （既定では marshall エラーで500になる。2026-12-14 本番バグの再発防止）
+  const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
+    marshallOptions: { removeUndefinedValues: true },
+  });
   const roomsTable = process.env.ROOMS_TABLE;
   return {
     async getRoom(id) {

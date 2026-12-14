@@ -302,7 +302,9 @@ function applyAction(room, idx, { action, amount }, rng = Math.random) {
   p.acted = true;
   log(room, {
     type: 'action', player: idx, action,
-    amount: action === 'bet' || action === 'raise' ? Number(amount) : undefined,
+    // amount: undefined を入れると DynamoDB 保存時に marshall エラーになるため、
+    // ベット/レイズ以外ではキー自体を持たせない
+    ...(action === 'bet' || action === 'raise' ? { amount: Number(amount) } : {}),
     pot: potOf(room), message,
   });
   advance(room, rng);

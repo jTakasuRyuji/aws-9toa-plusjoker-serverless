@@ -700,3 +700,39 @@ test('バージョン表示・手番通知・BB表記・PWA（Issue #7/#9/#10/#5
   assert.ok(html.includes('rel="manifest"'));
   assert.ok(html.includes("serviceWorker.register('/sw.js')"));
 });
+
+test('回帰: ルーム状態にundefinedが含まれない（DynamoDB保存500対策）', () => {
+  // 2026-12-14本番バグ: CPU先手でフォールド/コールすると履歴ログの
+  // amount: undefined がDynamoDB marshallで弾かれ、agreeが500になった
+  const findUndef = (o, path = '') => {
+    if (o === undefined) return [path];
+    if (o && typeof o === 'object') {
+      return Object.entries(o).flatMap(([k, v]) => findUndef(v, `${path}.${k}`));
+    }
+    return [];
+  };
+  for (const joker of [true, false]) {
+    for (const dealerIdx of [0, 1]) {
+      for (let i = 0; i < 20; i++) {
+        const room = game.createRoom({
+          roomId: 'REGRESSION', creatorToken: 't', mode: 'cpu', joker, dealerIdx, now: 0,
+        });
+        game.agreeRoom(room, 0);
+        assert.deepEqual(findUndef(room), [], `joker=${joker} dealer=${dealerIdx}`);
+        // 人間の手番ならチェック/コールで進め、CPU応答後も確認する
+        let guard = 0;
+        while (room.status.startsWith('BET') && room.turn === 0 && guard++ < 10) {
+          const legal = game.legalActions(room, 0);
+          const act = legal.find((a) => a.action === 'check')
+            || legal.find((a) => a.action === 'call') || legal[0];
+          game.applyAction(room, 0, { action: act.action, amount: act.amount });
+          assert.deepEqual(findUndef(room), [], `action後 joker=${joker} dealer=${dealerIdx}`);
+        }
+      }
+    }
+  }
+  // Dynamoストア側でも二重に防ぐ
+  const appSrc = require('fs').readFileSync(
+    require('path').join(__dirname, '..', 'backend', 'app.js'), 'utf8');
+  assert.ok(appSrc.includes('removeUndefinedValues: true'));
+});
